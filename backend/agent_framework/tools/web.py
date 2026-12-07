@@ -16,11 +16,13 @@ from __future__ import annotations
 import asyncio
 import codecs
 import gzip
+import hashlib
 import ipaddress
 import json
 import os
 import re
 import socket
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -32,6 +34,7 @@ from html.parser import HTMLParser
 from typing import Any, Callable
 
 from ..tool import Tool, ToolError
+from ..video_policy import current_video_policy
 
 USER_AGENT = "Mozilla/5.0 (compatible; AgentFramework/0.1)"
 
@@ -44,6 +47,83 @@ _BOT_CHALLENGE = "bots use DuckDuckGo too"
 _BLOCK_MARKS = (_BOT_CHALLENGE, "select all squares", "安全验证", "captcha",
                 "are you a robot", "unusual traffic", "access denied", "rate limit")
 _BLOCK_STATUSES = (401, 403, 405, 429, 503)
+
+
+# ---------------------------------------------------------------------------
+# 检索重复熔断（2026-12-01 真机事故）
+#
+# 一条 165 秒的片子在这上面空转了 173 轮：模型反复微调查询词，而 DeepSeek 每次都回
+# **同一批结果**（检查点里连续 6 条批次指纹逐字相同）。原有的「原地打转」熔断按
+# **调用参数**计次——查询词一变就不算重复，于是整条 run 一直烧到预算耗尽才停。
+#
+# 这里只补一道最小的闸：按**结果指纹**去重 + 给单会话检索次数设软/硬上限，并把
+# 「这批结果已经给过你几次」明写进回执（模型看得见重复，才可能不重复搜）。
+# 作用域取当前执行身份 `{user}:{conv}`；离线直调没有身份时整道闸关闭，单测与
+# demo 的行为一点不变。
+# ---------------------------------------------------------------------------
+
+_DUP_WARN_AT = 2          # 同一批结果第 2 次出现：回执里明说「没有新信息」
+_DUP_STOP_AT = 4          # 第 4 次：不再重复贴同一批摘要
+_SEARCH_SOFT_CAP = 12     # 单会话检索次数软上限（超过只提醒，仍然放行）
+_SEARCH_HARD_CAP = 20     # 单会话检索次数硬上限（超过直接拒绝调用）
+_GUARD_TTL_SEC = 1800     # 会话静默 30 分钟后账作废
+_GUARD_MAX_SCOPES = 500   # 内存上限：只保留最近 500 个会话
+
+
+class _SearchGuardState:
+    """一个会话的检索账：总次数、批次指纹计数、上一次原样查询与回执。"""
+
+    __slots__ = ("total", "by_fp", "last_query", "last_text", "seen_at",
+                 "video_bytes")
+
+    def __init__(self) -> None:
+        self.total = 0
+        self.by_fp: dict[str, int] = {}
+        self.last_query = ""
+        self.last_text = ""
+        self.seen_at = 0.0
+        self.video_bytes = 0
+
+
+_GUARD: dict[str, _SearchGuardState] = {}
+_GUARD_LOCK = threading.Lock()
+
+
+def _guard_scope() -> str:
+    """当前会话键；不在任何 run 之内（单测/离线直调）返回空串 = 关闸。"""
+    try:
+        from ..identity import current_identity
+        ident = current_identity()
+    except Exception:  # noqa: BLE001
+        return ""
+    return ident.session_id if ident is not None else ""
+
+
+def _guard_state(scope: str) -> _SearchGuardState:
+    now = time.monotonic()
+    with _GUARD_LOCK:
+        if len(_GUARD) > _GUARD_MAX_SCOPES:
+            for k, v in list(_GUARD.items()):
+                if now - v.seen_at > _GUARD_TTL_SEC:
+                    _GUARD.pop(k, None)
+            if len(_GUARD) > _GUARD_MAX_SCOPES:      # 还超就丢最久没动的
+                drop = len(_GUARD) - _GUARD_MAX_SCOPES
+                for k, _ in sorted(_GUARD.items(), key=lambda kv: kv[1].seen_at)[:drop]:
+                    _GUARD.pop(k, None)
+        st = _GUARD.get(scope)
+        if st is None or now - st.seen_at > _GUARD_TTL_SEC:
+            st = _GUARD.get(scope) or _SearchGuardState()
+            _GUARD[scope] = st
+        st.seen_at = now
+        return st
+
+
+def _result_fp(results: list["SearchResult"]) -> str:
+    """一批结果的指纹：前 5 条 URL 归一后排序——摘要措辞会变，链接不会。"""
+    urls = sorted((r.url or "").strip().rstrip("/").lower() for r in results if r.url)
+    if not urls:
+        return ""
+    return hashlib.sha1("\n".join(urls[:5]).encode("utf-8")).hexdigest()[:12]
 
 
 def _blocked(status: int, body: str) -> bool:
@@ -480,14 +560,20 @@ class SearchResult:
     # 同义改写的相关页会死在这种判据上，所以那条路不做这个判断。
     relevant: bool = True
 
-    def format(self) -> str:
+    def format(self, *, snippet_max_bytes: int = 0) -> str:
         line = f"- {self.title}"
         if self.backend:
             line += f"  [{self.backend}]"
         if self.url:
             line += f"\n  {self.url}"
         if self.snippet:
-            line += f"\n  {self.snippet}"
+            snippet = self.snippet
+            if snippet_max_bytes > 0:
+                raw = snippet.encode("utf-8")
+                if len(raw) > snippet_max_bytes:
+                    snippet = raw[:max(0, snippet_max_bytes - 3)].decode(
+                        "utf-8", "ignore") + "..."
+            line += f"\n  {snippet}"
         return line
 
 
@@ -1082,12 +1168,52 @@ class SearchTool(Tool):
         return fn, f"{source}·{name}", err
 
     async def execute(self, query: str, max_results: int = 5) -> str:
+        policy = current_video_policy()
+        if policy.is_video and not policy.research_allowed:
+            raise ToolError(
+                "web_search",
+                "本轮视频策略禁止联网检索：用户已经提供数字和出处，"
+                "立即按现有资料调用 make_short_video，不要重复核查。",
+                counts_as_failure=False,
+            )
+        video_budget = bool(policy.is_video)
+        if video_budget:
+            max_results = min(max(1, int(max_results)), 3)
         runner, label, err = await self._runner()
         if err:
             return err
         if runner is None:
             return "Error: 未配置可用的搜索后端"
+        # 会话级检索账（见模块顶部「检索重复熔断」）：同批结果重复与次数超限都要让模型看见。
+        scope = _guard_scope()
+        guard = _guard_state(scope) if scope else None
         note = ""
+        cap_note = ""
+        if guard is not None:
+            if video_budget and guard.total >= 3:
+                raise ToolError(
+                    "web_search",
+                    "视频任务检索已达 3 次硬上限。停止搜索，"
+                    "立即使用已有资料调用 make_short_video。",
+                    counts_as_failure=False,
+                )
+            if video_budget and guard.video_bytes >= 24_000:
+                raise ToolError(
+                    "web_search",
+                    "视频任务的检索上下文预算已用完（24 KB）。"
+                    "停止搜索，直接使用已有资料出片。",
+                    counts_as_failure=False,
+                )
+            if guard.total >= _SEARCH_HARD_CAP:
+                return (f"Error: 本次会话检索已达硬上限 {_SEARCH_HARD_CAP} 次，不再调用检索。"
+                        "改用 fetch_url 打开已知页面，或按已查到的结果写（没查证的标「未核实」）。")
+            guard.total += 1
+            if guard.last_query and guard.last_query == query and guard.last_text:
+                return (f"⚠️ 这次查询与上一次完全相同（{query!r}）：同一句查询不再重复调用检索。"
+                        "下面是上次的结果，直接用，或彻底换个角度再搜：\n" + guard.last_text)
+            if guard.total > _SEARCH_SOFT_CAP:
+                cap_note = (f"⚠️ 本次会话已检索 {guard.total} 次（软上限 {_SEARCH_SOFT_CAP}）："
+                            "同义改写换关键词通常拿不到新东西，请优先用已有结果。\n")
         try:
             out = await asyncio.to_thread(runner, query, max_results)
         except DeepSeekToolError as e:
@@ -1108,17 +1234,62 @@ class SearchTool(Tool):
             return f"Error: 搜索失败: {e}"
         refusal = provider_refusal(out)
         if refusal:
-            return note + refusal
-        results: list[SearchResult] = out
+            return cap_note + note + refusal
+        # Providers are allowed to return more than requested; the tool owns the
+        # final result budget so a video run cannot blow up its context.
+        results: list[SearchResult] = list(out)[:max_results]
         if not results:
-            return f"{note}未找到结果：query={query!r}（后端：{label}）"
+            return f"{cap_note}{note}未找到结果：query={query!r}（后端：{label}）"
         stage = results[0].backend or label
+        if guard is not None:
+            fp = _result_fp(results)
+            if fp:
+                hits = guard.by_fp.get(fp, 0) + 1
+                guard.by_fp[fp] = hits
+                if len(guard.by_fp) > 50:      # 单会话的账不许无限堆
+                    for k in list(guard.by_fp)[:len(guard.by_fp) - 50]:
+                        guard.by_fp.pop(k, None)
+                if hits >= _DUP_STOP_AT:
+                    prev = guard.last_query
+                    guard.last_query = query
+                    guard.last_text = ""
+                    return (f"{cap_note}⚠️ 同一批结果已经返回过 {hits} 次"
+                            f"（上次查询 {prev!r}）——没有新信息。这次不再重复贴摘要："
+                            "请立即改用现有结果，或彻底换个角度 / 用 fetch_url 打开具体页面；"
+                            "查不到出处就把该条标「未核实」。")
+                if hits >= _DUP_WARN_AT:
+                    cap_note += (f"⚠️ 同一批结果这是第 {hits} 次返回"
+                                 f"（上次查询 {guard.last_query!r}）：没有新信息，"
+                                 "别再换措辞重复搜同一件事。\n")
+            guard.last_query = query
         from ..retrieval import note_hits
         await note_hits([{"url": r.url, "title": r.title} for r in results],
                         backend=stage)
         # 官方 Search 按「成功且有结果」计费：只在这一档带计费行。
         cost = ("\n" + COST_LINE.format(DEEPSEEK_CALL_YUAN)) if stage == "DeepSeek" else ""
-        return (f"{note}[检索后端：{stage}]\n" + "\n".join(r.format() for r in results) + cost)
+        text = (f"{cap_note}{note}[检索后端：{stage}]\n"
+                + "\n".join(
+                    r.format(snippet_max_bytes=2600 if video_budget else 0)
+                    for r in results) + cost)
+        if video_budget:
+            raw = text.encode("utf-8")
+            if len(raw) > 20_000:
+                text = raw[:19_980].decode("utf-8", "ignore") + (
+                    "\n...（视频任务检索上下文已达 20 KB 上限，已截断）")
+            if guard is not None:
+                remaining = max(0, 24_000 - guard.video_bytes)
+                raw = text.encode("utf-8")
+                if len(raw) > remaining:
+                    suffix = "\n...（本次视频任务检索上下文累计达到 24 KB，已截断）"
+                    suffix_raw = suffix.encode("utf-8")
+                    allow = max(0, remaining - len(suffix_raw))
+                    text = raw[:allow].decode("utf-8", "ignore") + suffix
+                    if len(text.encode("utf-8")) > remaining:
+                        text = suffix_raw[:remaining].decode("utf-8", "ignore")
+                guard.video_bytes += len(text.encode("utf-8"))
+        if guard is not None:
+            guard.last_text = text
+        return text
 
 
 def register_web_tools(registry, **kwargs) -> None:

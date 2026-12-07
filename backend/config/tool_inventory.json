@@ -1,0 +1,2405 @@
+{
+  "schema_version": 1,
+  "inventory_version": "b0-2026-12-05",
+  "scope": "canonical runtime inventory only; no ToolGateway migration",
+  "expected": {
+    "total": 75,
+    "non_mcp": 42,
+    "mcp": 33
+  },
+  "actual": {
+    "total": 68,
+    "non_mcp": 35,
+    "mcp": 33,
+    "source_types": {
+      "mcp": 33,
+      "meta": 3,
+      "native": 16,
+      "system": 16
+    },
+    "source_surfaces": {
+      "main_runtime": 66,
+      "planning_round": 2
+    },
+    "mapped": 10,
+    "unmapped": 58
+  },
+  "difference": {
+    "actual_minus_expected": {
+      "total": -7,
+      "non_mcp": -7,
+      "mcp": 0
+    },
+    "unaccounted_expected_non_mcp": 7,
+    "explanation": [
+      "Runtime assembly yielded 66 main-registry tools and 2 planning-only meta tools.",
+      "Live Storyline MCP tools/list yielded 33 tools.",
+      "The expected non-MCP total is 42; only 35 non-MCP tools have live registered evidence. The missing expectation is not padded.",
+      "The main /tools projection contains 66 unique tools; planning-only tools are not part of that registry projection."
+    ]
+  },
+  "source_inventory": {
+    "main_runtime": [
+      "ask_user",
+      "asr",
+      "check_film",
+      "check_shot_code",
+      "claim_task",
+      "complete_task",
+      "correct_transcript",
+      "create_cron_job",
+      "dag_contract",
+      "delete_cron_job",
+      "edit_file",
+      "export_film_project",
+      "fetch_media",
+      "fetch_url",
+      "filter_clips",
+      "find_skill",
+      "generate_ai_transition",
+      "generate_script",
+      "generate_voiceover",
+      "grep",
+      "group_clips",
+      "list_cron_jobs",
+      "list_short_films",
+      "list_tasks",
+      "load_media",
+      "load_skill",
+      "make_short_video",
+      "patch_video",
+      "plan_editing_team",
+      "plan_short_film",
+      "plan_timeline",
+      "plan_timeline_ai_transition",
+      "plan_timeline_pro",
+      "preview_caption",
+      "preview_shot",
+      "preview_voice",
+      "read_file",
+      "read_inbox",
+      "read_memory",
+      "read_node_history",
+      "read_short_film",
+      "render_short_film",
+      "render_status",
+      "render_video",
+      "render_web",
+      "rerun_from",
+      "reshoot_shot",
+      "run",
+      "script_template_rec",
+      "search_media",
+      "select_BGM",
+      "send_message",
+      "set_film_bgm",
+      "spawn_subagent",
+      "speech_rough_cut",
+      "split_shots",
+      "start_subagent",
+      "team_status",
+      "text_rec",
+      "transition_rec",
+      "understand_clips",
+      "update_memory",
+      "voice_short_film",
+      "web_search",
+      "write_file",
+      "write_short_shots"
+    ],
+    "planning_round": [
+      "confirm_plan",
+      "submit_plan"
+    ],
+    "storyline_mcp": [
+      "asr",
+      "check_film",
+      "check_shot_code",
+      "correct_transcript",
+      "dag_contract",
+      "filter_clips",
+      "generate_ai_transition",
+      "generate_script",
+      "generate_voiceover",
+      "group_clips",
+      "load_media",
+      "patch_video",
+      "plan_short_film",
+      "plan_timeline",
+      "plan_timeline_ai_transition",
+      "plan_timeline_pro",
+      "preview_caption",
+      "preview_shot",
+      "preview_voice",
+      "read_node_history",
+      "render_short_film",
+      "render_status",
+      "render_video",
+      "render_web",
+      "script_template_rec",
+      "search_media",
+      "select_BGM",
+      "speech_rough_cut",
+      "split_shots",
+      "text_rec",
+      "transition_rec",
+      "understand_clips",
+      "write_short_shots"
+    ],
+    "tools_endpoint_unique": [
+      "ask_user",
+      "asr",
+      "check_film",
+      "check_shot_code",
+      "claim_task",
+      "complete_task",
+      "correct_transcript",
+      "create_cron_job",
+      "dag_contract",
+      "delete_cron_job",
+      "edit_file",
+      "export_film_project",
+      "fetch_media",
+      "fetch_url",
+      "filter_clips",
+      "find_skill",
+      "generate_ai_transition",
+      "generate_script",
+      "generate_voiceover",
+      "grep",
+      "group_clips",
+      "list_cron_jobs",
+      "list_short_films",
+      "list_tasks",
+      "load_media",
+      "load_skill",
+      "make_short_video",
+      "patch_video",
+      "plan_editing_team",
+      "plan_short_film",
+      "plan_timeline",
+      "plan_timeline_ai_transition",
+      "plan_timeline_pro",
+      "preview_caption",
+      "preview_shot",
+      "preview_voice",
+      "read_file",
+      "read_inbox",
+      "read_memory",
+      "read_node_history",
+      "read_short_film",
+      "render_short_film",
+      "render_status",
+      "render_video",
+      "render_web",
+      "rerun_from",
+      "reshoot_shot",
+      "run",
+      "script_template_rec",
+      "search_media",
+      "select_BGM",
+      "send_message",
+      "set_film_bgm",
+      "spawn_subagent",
+      "speech_rough_cut",
+      "split_shots",
+      "start_subagent",
+      "team_status",
+      "text_rec",
+      "transition_rec",
+      "understand_clips",
+      "update_memory",
+      "voice_short_film",
+      "web_search",
+      "write_file",
+      "write_short_shots"
+    ],
+    "tools_endpoint_source": "runtime_registry_projection",
+    "storyline_config": "D:\\ai-video-editing-assistant\\ai-video-editing-assistant\\backend\\examples\\storyline\\config.toml"
+  },
+  "endpoint_crosscheck": {
+    "tools_endpoint_unique_count": 66,
+    "endpoint_only": [],
+    "canonical_main_not_endpoint": [],
+    "planning_only_not_endpoint": [
+      "confirm_plan",
+      "submit_plan"
+    ]
+  },
+  "source_limitations": [
+    "Storyline is enumerated through the live MCP tools/list response; B0 does not execute tools/call MCP samples.",
+    "Dynamic user/system MCP servers are not guessed from code. A live /tools snapshot may be supplied for cross-checking; any endpoint-only name fails validation rather than being silently omitted. The current 8003 startup evidence records only Storyline MCP as connected."
+  ],
+  "integrity": {
+    "duplicates": [],
+    "conflicts": [],
+    "aliases_counted_as_tools": false,
+    "canonical_unique_count": 68
+  },
+  "tools": [
+    {
+      "canonical_name": "ask_user",
+      "source_type": "meta",
+      "source_surface": "main_runtime",
+      "mcp_server": "",
+      "mcp_tool": "",
+      "read_only": true,
+      "input_schema_digest": "a4e3e9e98b5b72dc501467bfd915fb2805c80a63f63bfaa9a2a1f4b5ace285fc",
+      "input_schema_ref": "main_runtime:ask_user:parameters",
+      "capability_mapping": [],
+      "stage_exposure": [
+        {
+          "route_id": "audio_bgm_edit",
+          "workflow_id": "short_video_skill:bgm_edit",
+          "stage_id": "apply_bgm"
+        },
+        {
+          "route_id": "audio_bgm_edit",
+          "workflow_id": "short_video_skill:bgm_edit",
+          "stage_id": "resolve_film"
+        },
+        {
+          "route_id": "audio_bgm_edit",
+          "workflow_id": "short_video_skill:bgm_edit",
+          "stage_id": "verify"
+        },
+        {
+          "route_id": "audio_edit",
+          "workflow_id": "short_video_skill:audio_edit",
+          "stage_id": "generate_voice"
+        },
+        {
+          "route_id": "audio_edit",
+          "workflow_id": "short_video_skill:audio_edit",
+          "stage_id": "replace_bgm"
+        },
+        {
+          "route_id": "audio_edit",
+          "workflow_id": "short_video_skill:audio_edit",
+          "stage_id": "resolve_film"
+        },
+        {
+          "route_id": "audio_edit",
+          "workflow_id": "short_video_skill:audio_edit",
+          "stage_id": "verify"
+        },
+        {
+          "route_id": "audio_voice_edit",
+          "workflow_id": "short_video_skill:voice_edit",
+          "stage_id": "generate_voice"
+        },
+        {
+          "route_id": "audio_voice_edit",
+          "workflow_id": "short_video_skill:voice_edit",
+          "stage_id": "resolve_film"
+        },
+        {
+          "route_id": "audio_voice_edit",
+          "workflow_id": "short_video_skill:voice_edit",
+          "stage_id": "verify"
+        },
+        {
+          "route_id": "video_create_direct",
+          "workflow_id": "short_video_skill:video_create_direct",
+          "stage_id": "create"
+        },
+        {
+          "route_id": "video_create_direct",
+          "workflow_id": "short_video_skill:video_create_direct",
+          "stage_id": "verify"
+        },
+        {
+          "route_id": "video_create_planned",
+          "workflow_id": "short_video_skill:video_create_planned",
+          "stage_id": "confirm_storyboard"
+        },
+        {
+          "route_id": "video_create_planned",
+          "workflow_id": "short_video_skill:video_create_planned",
+          "stage_id": "create"
+        },
+        {
+          "route_id": "video_create_planned",
+          "workflow_id": "short_video_skill:video_create_planned",
+          "stage_id": "plan_storyboard"
+        },
+        {
+          "route_id": "video_create_planned",
+          "workflow_id": "short_video_skill:video_create_planned",
+          "stage_id": "verify"
+        },
+        {
+          "route_id": "video_edit",
+          "workflow_id": "short_video_skill:video_edit",
+          "stage_id": "confirm_shot"
+        },
+        {
+          "route_id": "video_edit",
+          "workflow_id": "short_video_skill:video_edit",
+          "stage_id": "edit_shot"
+        },
+        {
+          "route_id": "video_edit",
+          "workflow_id": "short_video_skill:video_edit",
+          "stage_id": "render"
+        },
+        {
+          "route_id": "video_edit",
+          "workflow_id": "short_video_skill:video_edit",
+          "stage_id": "resolve_film"
+        },
+        {
+          "route_id": "video_edit",
+          "workflow_id": "short_video_skill:video_edit",
+          "stage_id": "verify"
+        },
+        {
+          "route_id": "video_export",
+          "workflow_id": "short_video_skill:video_export",
+          "stage_id": "export"
+        },
+        {
+          "route_id": "video_export",
+          "workflow_id": "short_video_skill:video_export",
+          "stage_id": "resolve_film"
+        },
+        {
+          "route_id": "video_render",
+          "workflow_id": "short_video_skill:video_render",
+          "stage_id": "render"
+        },
+        {
+          "route_id": "video_render",
+          "workflow_id": "short_video_skill:video_render",
+          "stage_id": "resolve_film"
+        },
+        {
+          "route_id": "video_render",
+          "workflow_id": "short_video_skill:video_render",
+          "stage_id": "verify"
+        }
+      ],
+      "exposure_scope": "all_stage_meta",
+      "migration": {
+        "batch": "integration",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "capability_mapping",
+          "gateway_binding",
+          "gateway_execution",
+          "system_side_effect_approval_contract"
+        ]
+      },
+      "unmapped_reason": "Planning/confirmation meta tool; it belongs to the planning round and has no domain Capability/Route/Workflow contract."
+    },
+    {
+      "canonical_name": "asr",
+      "source_type": "mcp",
+      "source_surface": "main_runtime",
+      "mcp_server": "storyline",
+      "mcp_tool": "asr",
+      "read_only": false,
+      "input_schema_digest": "631765193b227b24fb9cdba13562758760e9e4cb957cf7fbbeecda943316fb0b",
+      "input_schema_ref": "main_runtime:asr:parameters",
+      "capability_mapping": [],
+      "stage_exposure": [],
+      "exposure_scope": "global_runtime",
+      "migration": {
+        "batch": "mcp",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "capability_mapping",
+          "gateway_binding",
+          "gateway_execution"
+        ]
+      },
+      "unmapped_reason": "Live MCP tool is registered but has no Capability mapping in backend/config/capabilities.json."
+    },
+    {
+      "canonical_name": "check_film",
+      "source_type": "mcp",
+      "source_surface": "main_runtime",
+      "mcp_server": "storyline",
+      "mcp_tool": "check_film",
+      "read_only": false,
+      "input_schema_digest": "18c46a4f9ad60e28e1507d5025a558648fcb69b57c37b18575b9339d409bb410",
+      "input_schema_ref": "main_runtime:check_film:parameters",
+      "capability_mapping": [],
+      "stage_exposure": [],
+      "exposure_scope": "global_runtime",
+      "migration": {
+        "batch": "mcp",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "capability_mapping",
+          "gateway_binding",
+          "gateway_execution"
+        ]
+      },
+      "unmapped_reason": "Live MCP tool is registered but has no Capability mapping in backend/config/capabilities.json."
+    },
+    {
+      "canonical_name": "check_shot_code",
+      "source_type": "mcp",
+      "source_surface": "main_runtime",
+      "mcp_server": "storyline",
+      "mcp_tool": "check_shot_code",
+      "read_only": false,
+      "input_schema_digest": "18c74feb46c9ec9d59ee3c7791c9cb403f46057124b3fafd3a5e9804768894dd",
+      "input_schema_ref": "main_runtime:check_shot_code:parameters",
+      "capability_mapping": [],
+      "stage_exposure": [],
+      "exposure_scope": "global_runtime",
+      "migration": {
+        "batch": "mcp",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "capability_mapping",
+          "gateway_binding",
+          "gateway_execution"
+        ]
+      },
+      "unmapped_reason": "Live MCP tool is registered but has no Capability mapping in backend/config/capabilities.json."
+    },
+    {
+      "canonical_name": "claim_task",
+      "source_type": "system",
+      "source_surface": "main_runtime",
+      "mcp_server": "",
+      "mcp_tool": "",
+      "read_only": false,
+      "input_schema_digest": "f5dc03b2e125cde1be49dca8e1aae6fc81f84544935ea2b4f257c9ed0a20a751",
+      "input_schema_ref": "main_runtime:claim_task:parameters",
+      "capability_mapping": [],
+      "stage_exposure": [],
+      "exposure_scope": "global_runtime",
+      "migration": {
+        "batch": "integration",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "capability_mapping",
+          "gateway_binding",
+          "gateway_execution",
+          "system_side_effect_approval_contract"
+        ]
+      },
+      "unmapped_reason": "Runtime system/lifecycle tool; it is not represented by a domain Capability contract."
+    },
+    {
+      "canonical_name": "complete_task",
+      "source_type": "system",
+      "source_surface": "main_runtime",
+      "mcp_server": "",
+      "mcp_tool": "",
+      "read_only": false,
+      "input_schema_digest": "d9bef632c4d5b59e84737a6bc33c48491e674248aa75aa336b5a1fad28003368",
+      "input_schema_ref": "main_runtime:complete_task:parameters",
+      "capability_mapping": [],
+      "stage_exposure": [],
+      "exposure_scope": "global_runtime",
+      "migration": {
+        "batch": "integration",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "capability_mapping",
+          "gateway_binding",
+          "gateway_execution",
+          "system_side_effect_approval_contract"
+        ]
+      },
+      "unmapped_reason": "Runtime system/lifecycle tool; it is not represented by a domain Capability contract."
+    },
+    {
+      "canonical_name": "confirm_plan",
+      "source_type": "meta",
+      "source_surface": "planning_round",
+      "mcp_server": "",
+      "mcp_tool": "",
+      "read_only": true,
+      "input_schema_digest": "efddc7bd8bbcef73a14eb1ace1ffdaec81e518ef1e13c1e9271d0b8acb694a49",
+      "input_schema_ref": "planning_round:confirm_plan:parameters",
+      "capability_mapping": [],
+      "stage_exposure": [],
+      "exposure_scope": "planning_round",
+      "migration": {
+        "batch": "integration",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "capability_mapping",
+          "gateway_binding",
+          "gateway_execution",
+          "system_side_effect_approval_contract"
+        ]
+      },
+      "unmapped_reason": "Planning/confirmation meta tool; it belongs to the planning round and has no domain Capability/Route/Workflow contract."
+    },
+    {
+      "canonical_name": "correct_transcript",
+      "source_type": "mcp",
+      "source_surface": "main_runtime",
+      "mcp_server": "storyline",
+      "mcp_tool": "correct_transcript",
+      "read_only": false,
+      "input_schema_digest": "3ed0d443800bf07e658479893a606f8f606f430bcd8d379261698e96591d08ae",
+      "input_schema_ref": "main_runtime:correct_transcript:parameters",
+      "capability_mapping": [],
+      "stage_exposure": [],
+      "exposure_scope": "global_runtime",
+      "migration": {
+        "batch": "mcp",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "capability_mapping",
+          "gateway_binding",
+          "gateway_execution"
+        ]
+      },
+      "unmapped_reason": "Live MCP tool is registered but has no Capability mapping in backend/config/capabilities.json."
+    },
+    {
+      "canonical_name": "create_cron_job",
+      "source_type": "system",
+      "source_surface": "main_runtime",
+      "mcp_server": "",
+      "mcp_tool": "",
+      "read_only": false,
+      "input_schema_digest": "1e0375bded685392cd956c9709b8124847ec31c84dbdb23e87aae18d4fab3146",
+      "input_schema_ref": "main_runtime:create_cron_job:parameters",
+      "capability_mapping": [],
+      "stage_exposure": [],
+      "exposure_scope": "global_runtime",
+      "migration": {
+        "batch": "integration",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "capability_mapping",
+          "gateway_binding",
+          "gateway_execution",
+          "system_side_effect_approval_contract"
+        ]
+      },
+      "unmapped_reason": "Runtime system/lifecycle tool; it is not represented by a domain Capability contract."
+    },
+    {
+      "canonical_name": "dag_contract",
+      "source_type": "mcp",
+      "source_surface": "main_runtime",
+      "mcp_server": "storyline",
+      "mcp_tool": "dag_contract",
+      "read_only": false,
+      "input_schema_digest": "5dc6cd1470ea3151340155c9f5956c33a117f3423a99b73b5951433c9cd85616",
+      "input_schema_ref": "main_runtime:dag_contract:parameters",
+      "capability_mapping": [],
+      "stage_exposure": [],
+      "exposure_scope": "global_runtime",
+      "migration": {
+        "batch": "mcp",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "capability_mapping",
+          "gateway_binding",
+          "gateway_execution"
+        ]
+      },
+      "unmapped_reason": "Live MCP tool is registered but has no Capability mapping in backend/config/capabilities.json."
+    },
+    {
+      "canonical_name": "delete_cron_job",
+      "source_type": "system",
+      "source_surface": "main_runtime",
+      "mcp_server": "",
+      "mcp_tool": "",
+      "read_only": false,
+      "input_schema_digest": "e19b3ad08f099379bdbd2bebfb0b938eb2161607ef088f5476788eb251ff45f7",
+      "input_schema_ref": "main_runtime:delete_cron_job:parameters",
+      "capability_mapping": [],
+      "stage_exposure": [],
+      "exposure_scope": "global_runtime",
+      "migration": {
+        "batch": "integration",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "capability_mapping",
+          "gateway_binding",
+          "gateway_execution",
+          "system_side_effect_approval_contract"
+        ]
+      },
+      "unmapped_reason": "Runtime system/lifecycle tool; it is not represented by a domain Capability contract."
+    },
+    {
+      "canonical_name": "edit_file",
+      "source_type": "native",
+      "source_surface": "main_runtime",
+      "mcp_server": "",
+      "mcp_tool": "",
+      "read_only": false,
+      "input_schema_digest": "a7b71ad6de5b049e08b7b880ebe7236b6c359bf0494130da12758373c08310cc",
+      "input_schema_ref": "main_runtime:edit_file:parameters",
+      "capability_mapping": [],
+      "stage_exposure": [],
+      "exposure_scope": "global_runtime",
+      "migration": {
+        "batch": "write native",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "capability_mapping",
+          "gateway_binding",
+          "gateway_execution"
+        ]
+      },
+      "unmapped_reason": "Native runtime tool is registered but has no Capability mapping in backend/config/capabilities.json."
+    },
+    {
+      "canonical_name": "export_film_project",
+      "source_type": "native",
+      "source_surface": "main_runtime",
+      "mcp_server": "",
+      "mcp_tool": "",
+      "read_only": false,
+      "input_schema_digest": "ef4b0af23b627f749bc4d78a858765af6cbf7c718cdd30eb26ec6a43a7c2820d",
+      "input_schema_ref": "main_runtime:export_film_project:parameters",
+      "capability_mapping": [
+        {
+          "capability_id": "film.export",
+          "roles": [
+            "primary"
+          ],
+          "approval": "required",
+          "preconditions": [
+            "film.exists"
+          ],
+          "outputs": [
+            "film_id",
+            "zip_url",
+            "size_kb",
+            "files"
+          ],
+          "bindings": []
+        }
+      ],
+      "stage_exposure": [
+        {
+          "route_id": "video_export",
+          "workflow_id": "short_video_skill:video_export",
+          "stage_id": "export"
+        }
+      ],
+      "exposure_scope": "capability_stage",
+      "migration": {
+        "batch": "write native",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "artifact_contract",
+          "gateway_execution",
+          "gateway_route_scope"
+        ]
+      },
+      "unmapped_reason": ""
+    },
+    {
+      "canonical_name": "fetch_media",
+      "source_type": "native",
+      "source_surface": "main_runtime",
+      "mcp_server": "",
+      "mcp_tool": "",
+      "read_only": false,
+      "input_schema_digest": "07cd7b0fb7498a4dbf4b7facd5e4245edf55891b261ccb5c9f7378b4b35a9164",
+      "input_schema_ref": "main_runtime:fetch_media:parameters",
+      "capability_mapping": [],
+      "stage_exposure": [],
+      "exposure_scope": "global_runtime",
+      "migration": {
+        "batch": "write native",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "capability_mapping",
+          "gateway_binding",
+          "gateway_execution"
+        ]
+      },
+      "unmapped_reason": "Native runtime tool is registered but has no Capability mapping in backend/config/capabilities.json."
+    },
+    {
+      "canonical_name": "fetch_url",
+      "source_type": "native",
+      "source_surface": "main_runtime",
+      "mcp_server": "",
+      "mcp_tool": "",
+      "read_only": true,
+      "input_schema_digest": "56e45eb53c374755601f8e7e473524660f09b2d1fac42ce837020b38c6d18c6c",
+      "input_schema_ref": "main_runtime:fetch_url:parameters",
+      "capability_mapping": [],
+      "stage_exposure": [],
+      "exposure_scope": "global_runtime",
+      "migration": {
+        "batch": "read-only native",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "capability_mapping",
+          "gateway_binding",
+          "gateway_execution"
+        ]
+      },
+      "unmapped_reason": "Native runtime tool is registered but has no Capability mapping in backend/config/capabilities.json."
+    },
+    {
+      "canonical_name": "filter_clips",
+      "source_type": "mcp",
+      "source_surface": "main_runtime",
+      "mcp_server": "storyline",
+      "mcp_tool": "filter_clips",
+      "read_only": false,
+      "input_schema_digest": "f77d9da876c74fda975fc5899764546679974d762afc85c6a4371472b2e732d8",
+      "input_schema_ref": "main_runtime:filter_clips:parameters",
+      "capability_mapping": [],
+      "stage_exposure": [],
+      "exposure_scope": "global_runtime",
+      "migration": {
+        "batch": "mcp",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "capability_mapping",
+          "gateway_binding",
+          "gateway_execution"
+        ]
+      },
+      "unmapped_reason": "Live MCP tool is registered but has no Capability mapping in backend/config/capabilities.json."
+    },
+    {
+      "canonical_name": "find_skill",
+      "source_type": "system",
+      "source_surface": "main_runtime",
+      "mcp_server": "",
+      "mcp_tool": "",
+      "read_only": true,
+      "input_schema_digest": "c7539250fe4bec715e03d49b6671978a57dd2f69dda96b505767282e46963f96",
+      "input_schema_ref": "main_runtime:find_skill:parameters",
+      "capability_mapping": [],
+      "stage_exposure": [],
+      "exposure_scope": "global_runtime",
+      "migration": {
+        "batch": "integration",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "capability_mapping",
+          "gateway_binding",
+          "gateway_execution",
+          "system_side_effect_approval_contract"
+        ]
+      },
+      "unmapped_reason": "Runtime system/lifecycle tool; it is not represented by a domain Capability contract."
+    },
+    {
+      "canonical_name": "generate_ai_transition",
+      "source_type": "mcp",
+      "source_surface": "main_runtime",
+      "mcp_server": "storyline",
+      "mcp_tool": "generate_ai_transition",
+      "read_only": false,
+      "input_schema_digest": "70440affcaa47b6ab6436f8b0ab28c24248ff7ccade76f1f3dc00391fd0c62e4",
+      "input_schema_ref": "main_runtime:generate_ai_transition:parameters",
+      "capability_mapping": [],
+      "stage_exposure": [],
+      "exposure_scope": "global_runtime",
+      "migration": {
+        "batch": "mcp",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "capability_mapping",
+          "gateway_binding",
+          "gateway_execution"
+        ]
+      },
+      "unmapped_reason": "Live MCP tool is registered but has no Capability mapping in backend/config/capabilities.json."
+    },
+    {
+      "canonical_name": "generate_script",
+      "source_type": "mcp",
+      "source_surface": "main_runtime",
+      "mcp_server": "storyline",
+      "mcp_tool": "generate_script",
+      "read_only": false,
+      "input_schema_digest": "db2a1a07de19a8cdd76702e70f2017269e25768af87b8874fbc8ec58c20cd89e",
+      "input_schema_ref": "main_runtime:generate_script:parameters",
+      "capability_mapping": [],
+      "stage_exposure": [],
+      "exposure_scope": "global_runtime",
+      "migration": {
+        "batch": "mcp",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "capability_mapping",
+          "gateway_binding",
+          "gateway_execution"
+        ]
+      },
+      "unmapped_reason": "Live MCP tool is registered but has no Capability mapping in backend/config/capabilities.json."
+    },
+    {
+      "canonical_name": "generate_voiceover",
+      "source_type": "mcp",
+      "source_surface": "main_runtime",
+      "mcp_server": "storyline",
+      "mcp_tool": "generate_voiceover",
+      "read_only": false,
+      "input_schema_digest": "ae0b2296f6bed6fdb2879ea636bbf49fd91476324652bbabc438db241aaf1b9b",
+      "input_schema_ref": "main_runtime:generate_voiceover:parameters",
+      "capability_mapping": [],
+      "stage_exposure": [],
+      "exposure_scope": "global_runtime",
+      "migration": {
+        "batch": "mcp",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "capability_mapping",
+          "gateway_binding",
+          "gateway_execution"
+        ]
+      },
+      "unmapped_reason": "Live MCP tool is registered but has no Capability mapping in backend/config/capabilities.json."
+    },
+    {
+      "canonical_name": "grep",
+      "source_type": "native",
+      "source_surface": "main_runtime",
+      "mcp_server": "",
+      "mcp_tool": "",
+      "read_only": true,
+      "input_schema_digest": "d287d56e66447a281127566edb2ca18bdd36639728d0910e4feae3a4bd07e495",
+      "input_schema_ref": "main_runtime:grep:parameters",
+      "capability_mapping": [],
+      "stage_exposure": [],
+      "exposure_scope": "global_runtime",
+      "migration": {
+        "batch": "read-only native",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "capability_mapping",
+          "gateway_binding",
+          "gateway_execution"
+        ]
+      },
+      "unmapped_reason": "Native runtime tool is registered but has no Capability mapping in backend/config/capabilities.json."
+    },
+    {
+      "canonical_name": "group_clips",
+      "source_type": "mcp",
+      "source_surface": "main_runtime",
+      "mcp_server": "storyline",
+      "mcp_tool": "group_clips",
+      "read_only": false,
+      "input_schema_digest": "3f35b25990700399d1640f31ff3dbd425581c72575eda50db97e669a81baa7d1",
+      "input_schema_ref": "main_runtime:group_clips:parameters",
+      "capability_mapping": [],
+      "stage_exposure": [],
+      "exposure_scope": "global_runtime",
+      "migration": {
+        "batch": "mcp",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "capability_mapping",
+          "gateway_binding",
+          "gateway_execution"
+        ]
+      },
+      "unmapped_reason": "Live MCP tool is registered but has no Capability mapping in backend/config/capabilities.json."
+    },
+    {
+      "canonical_name": "list_cron_jobs",
+      "source_type": "system",
+      "source_surface": "main_runtime",
+      "mcp_server": "",
+      "mcp_tool": "",
+      "read_only": true,
+      "input_schema_digest": "c8a1ac469a826ea3547ac220c7bbfdcd6b58080d4ec596ff2a0149c5ccb9b699",
+      "input_schema_ref": "main_runtime:list_cron_jobs:parameters",
+      "capability_mapping": [],
+      "stage_exposure": [],
+      "exposure_scope": "global_runtime",
+      "migration": {
+        "batch": "integration",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "capability_mapping",
+          "gateway_binding",
+          "gateway_execution",
+          "system_side_effect_approval_contract"
+        ]
+      },
+      "unmapped_reason": "Runtime system/lifecycle tool; it is not represented by a domain Capability contract."
+    },
+    {
+      "canonical_name": "list_short_films",
+      "source_type": "native",
+      "source_surface": "main_runtime",
+      "mcp_server": "",
+      "mcp_tool": "",
+      "read_only": true,
+      "input_schema_digest": "c8a1ac469a826ea3547ac220c7bbfdcd6b58080d4ec596ff2a0149c5ccb9b699",
+      "input_schema_ref": "main_runtime:list_short_films:parameters",
+      "capability_mapping": [
+        {
+          "capability_id": "film.list",
+          "roles": [
+            "binding",
+            "primary"
+          ],
+          "approval": "none",
+          "preconditions": [],
+          "outputs": [
+            "films"
+          ],
+          "bindings": [
+            {
+              "kind": "native",
+              "tool": "list_short_films",
+              "server": "",
+              "priority": 100
+            }
+          ]
+        }
+      ],
+      "stage_exposure": [
+        {
+          "route_id": "audio_bgm_edit",
+          "workflow_id": "short_video_skill:bgm_edit",
+          "stage_id": "resolve_film"
+        },
+        {
+          "route_id": "audio_edit",
+          "workflow_id": "short_video_skill:audio_edit",
+          "stage_id": "resolve_film"
+        },
+        {
+          "route_id": "audio_voice_edit",
+          "workflow_id": "short_video_skill:voice_edit",
+          "stage_id": "resolve_film"
+        },
+        {
+          "route_id": "video_edit",
+          "workflow_id": "short_video_skill:video_edit",
+          "stage_id": "resolve_film"
+        },
+        {
+          "route_id": "video_export",
+          "workflow_id": "short_video_skill:video_export",
+          "stage_id": "resolve_film"
+        },
+        {
+          "route_id": "video_render",
+          "workflow_id": "short_video_skill:video_render",
+          "stage_id": "resolve_film"
+        }
+      ],
+      "exposure_scope": "capability_stage",
+      "migration": {
+        "batch": "read-only native",
+        "gateway_status": "pilot_partial",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "gateway_route_scope"
+        ]
+      },
+      "unmapped_reason": ""
+    },
+    {
+      "canonical_name": "list_tasks",
+      "source_type": "system",
+      "source_surface": "main_runtime",
+      "mcp_server": "",
+      "mcp_tool": "",
+      "read_only": true,
+      "input_schema_digest": "c8a1ac469a826ea3547ac220c7bbfdcd6b58080d4ec596ff2a0149c5ccb9b699",
+      "input_schema_ref": "main_runtime:list_tasks:parameters",
+      "capability_mapping": [],
+      "stage_exposure": [],
+      "exposure_scope": "global_runtime",
+      "migration": {
+        "batch": "integration",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "capability_mapping",
+          "gateway_binding",
+          "gateway_execution",
+          "system_side_effect_approval_contract"
+        ]
+      },
+      "unmapped_reason": "Runtime system/lifecycle tool; it is not represented by a domain Capability contract."
+    },
+    {
+      "canonical_name": "load_media",
+      "source_type": "mcp",
+      "source_surface": "main_runtime",
+      "mcp_server": "storyline",
+      "mcp_tool": "load_media",
+      "read_only": false,
+      "input_schema_digest": "8c9b175b7ec12f81a5f629c8e9dd3d0c0aea8636c7b5254c486345fbab9800ee",
+      "input_schema_ref": "main_runtime:load_media:parameters",
+      "capability_mapping": [],
+      "stage_exposure": [],
+      "exposure_scope": "global_runtime",
+      "migration": {
+        "batch": "mcp",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "capability_mapping",
+          "gateway_binding",
+          "gateway_execution"
+        ]
+      },
+      "unmapped_reason": "Live MCP tool is registered but has no Capability mapping in backend/config/capabilities.json."
+    },
+    {
+      "canonical_name": "load_skill",
+      "source_type": "system",
+      "source_surface": "main_runtime",
+      "mcp_server": "",
+      "mcp_tool": "",
+      "read_only": true,
+      "input_schema_digest": "8b0fb3de3425589a8be11ceb2d03a71a21bb15eee981a2487472debedf2be958",
+      "input_schema_ref": "main_runtime:load_skill:parameters",
+      "capability_mapping": [],
+      "stage_exposure": [],
+      "exposure_scope": "global_runtime",
+      "migration": {
+        "batch": "integration",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "capability_mapping",
+          "gateway_binding",
+          "gateway_execution",
+          "system_side_effect_approval_contract"
+        ]
+      },
+      "unmapped_reason": "Runtime system/lifecycle tool; it is not represented by a domain Capability contract."
+    },
+    {
+      "canonical_name": "make_short_video",
+      "source_type": "native",
+      "source_surface": "main_runtime",
+      "mcp_server": "",
+      "mcp_tool": "",
+      "read_only": false,
+      "input_schema_digest": "bf929c040e05fa9aa050283fd20bf8bba0680bb4f897b3d0b27b8fe96140fef8",
+      "input_schema_ref": "main_runtime:make_short_video:parameters",
+      "capability_mapping": [
+        {
+          "capability_id": "video.create",
+          "roles": [
+            "primary"
+          ],
+          "approval": "required",
+          "preconditions": [],
+          "outputs": [
+            "film_id",
+            "video",
+            "media_url",
+            "title",
+            "style",
+            "shots",
+            "seconds",
+            "quality",
+            "audit",
+            "sources",
+            "numbers_without_source",
+            "duration_note",
+            "voice_failed_shots"
+          ],
+          "bindings": []
+        }
+      ],
+      "stage_exposure": [
+        {
+          "route_id": "video_create_direct",
+          "workflow_id": "short_video_skill:video_create_direct",
+          "stage_id": "create"
+        },
+        {
+          "route_id": "video_create_planned",
+          "workflow_id": "short_video_skill:video_create_planned",
+          "stage_id": "create"
+        }
+      ],
+      "exposure_scope": "capability_stage",
+      "migration": {
+        "batch": "write native",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "artifact_contract",
+          "gateway_execution",
+          "gateway_route_scope"
+        ]
+      },
+      "unmapped_reason": ""
+    },
+    {
+      "canonical_name": "patch_video",
+      "source_type": "mcp",
+      "source_surface": "main_runtime",
+      "mcp_server": "storyline",
+      "mcp_tool": "patch_video",
+      "read_only": false,
+      "input_schema_digest": "85f40e72238e2ede2916c8a0f53c1f138b8d48d5022c5f4f2455c46802fa45db",
+      "input_schema_ref": "main_runtime:patch_video:parameters",
+      "capability_mapping": [],
+      "stage_exposure": [],
+      "exposure_scope": "global_runtime",
+      "migration": {
+        "batch": "mcp",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "capability_mapping",
+          "gateway_binding",
+          "gateway_execution"
+        ]
+      },
+      "unmapped_reason": "Live MCP tool is registered but has no Capability mapping in backend/config/capabilities.json."
+    },
+    {
+      "canonical_name": "plan_editing_team",
+      "source_type": "system",
+      "source_surface": "main_runtime",
+      "mcp_server": "",
+      "mcp_tool": "",
+      "read_only": false,
+      "input_schema_digest": "c8a1ac469a826ea3547ac220c7bbfdcd6b58080d4ec596ff2a0149c5ccb9b699",
+      "input_schema_ref": "main_runtime:plan_editing_team:parameters",
+      "capability_mapping": [],
+      "stage_exposure": [],
+      "exposure_scope": "global_runtime",
+      "migration": {
+        "batch": "integration",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "capability_mapping",
+          "gateway_binding",
+          "gateway_execution",
+          "system_side_effect_approval_contract"
+        ]
+      },
+      "unmapped_reason": "Runtime system/lifecycle tool; it is not represented by a domain Capability contract."
+    },
+    {
+      "canonical_name": "plan_short_film",
+      "source_type": "mcp",
+      "source_surface": "main_runtime",
+      "mcp_server": "storyline",
+      "mcp_tool": "plan_short_film",
+      "read_only": false,
+      "input_schema_digest": "2e92950fd3cf19dd5506293f2c0c05259e826faf6791abbde65298bf323900ee",
+      "input_schema_ref": "main_runtime:plan_short_film:parameters",
+      "capability_mapping": [
+        {
+          "capability_id": "video.storyboard",
+          "roles": [
+            "primary"
+          ],
+          "approval": "required",
+          "preconditions": [],
+          "outputs": [
+            "output",
+            "plan",
+            "shots",
+            "total_sec",
+            "calls"
+          ],
+          "bindings": []
+        }
+      ],
+      "stage_exposure": [
+        {
+          "route_id": "video_create_planned",
+          "workflow_id": "short_video_skill:video_create_planned",
+          "stage_id": "plan_storyboard"
+        }
+      ],
+      "exposure_scope": "capability_stage",
+      "migration": {
+        "batch": "mcp",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "artifact_contract",
+          "gateway_execution",
+          "gateway_route_scope",
+          "real_mcp_gateway_execution_sample"
+        ]
+      },
+      "unmapped_reason": ""
+    },
+    {
+      "canonical_name": "plan_timeline",
+      "source_type": "mcp",
+      "source_surface": "main_runtime",
+      "mcp_server": "storyline",
+      "mcp_tool": "plan_timeline",
+      "read_only": false,
+      "input_schema_digest": "544ba87f64b8c48b8fc9468584930bf3fa377e174ae1d958e02a26f1e81817df",
+      "input_schema_ref": "main_runtime:plan_timeline:parameters",
+      "capability_mapping": [],
+      "stage_exposure": [],
+      "exposure_scope": "global_runtime",
+      "migration": {
+        "batch": "mcp",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "capability_mapping",
+          "gateway_binding",
+          "gateway_execution"
+        ]
+      },
+      "unmapped_reason": "Live MCP tool is registered but has no Capability mapping in backend/config/capabilities.json."
+    },
+    {
+      "canonical_name": "plan_timeline_ai_transition",
+      "source_type": "mcp",
+      "source_surface": "main_runtime",
+      "mcp_server": "storyline",
+      "mcp_tool": "plan_timeline_ai_transition",
+      "read_only": false,
+      "input_schema_digest": "570d85243c7d519f68da055150414377e86c431483b4aa67ca56e560494f03b3",
+      "input_schema_ref": "main_runtime:plan_timeline_ai_transition:parameters",
+      "capability_mapping": [],
+      "stage_exposure": [],
+      "exposure_scope": "global_runtime",
+      "migration": {
+        "batch": "mcp",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "capability_mapping",
+          "gateway_binding",
+          "gateway_execution"
+        ]
+      },
+      "unmapped_reason": "Live MCP tool is registered but has no Capability mapping in backend/config/capabilities.json."
+    },
+    {
+      "canonical_name": "plan_timeline_pro",
+      "source_type": "mcp",
+      "source_surface": "main_runtime",
+      "mcp_server": "storyline",
+      "mcp_tool": "plan_timeline_pro",
+      "read_only": false,
+      "input_schema_digest": "00c9e0f0247df2d3dcea93b346b6043b8c76d367e261a131feab445f9e9f8ea9",
+      "input_schema_ref": "main_runtime:plan_timeline_pro:parameters",
+      "capability_mapping": [],
+      "stage_exposure": [],
+      "exposure_scope": "global_runtime",
+      "migration": {
+        "batch": "mcp",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "capability_mapping",
+          "gateway_binding",
+          "gateway_execution"
+        ]
+      },
+      "unmapped_reason": "Live MCP tool is registered but has no Capability mapping in backend/config/capabilities.json."
+    },
+    {
+      "canonical_name": "preview_caption",
+      "source_type": "mcp",
+      "source_surface": "main_runtime",
+      "mcp_server": "storyline",
+      "mcp_tool": "preview_caption",
+      "read_only": false,
+      "input_schema_digest": "edc175b43965b692754f5db814ba5be3d47282d89bd08a463035dbbe4d12df66",
+      "input_schema_ref": "main_runtime:preview_caption:parameters",
+      "capability_mapping": [],
+      "stage_exposure": [],
+      "exposure_scope": "global_runtime",
+      "migration": {
+        "batch": "mcp",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "capability_mapping",
+          "gateway_binding",
+          "gateway_execution"
+        ]
+      },
+      "unmapped_reason": "Live MCP tool is registered but has no Capability mapping in backend/config/capabilities.json."
+    },
+    {
+      "canonical_name": "preview_shot",
+      "source_type": "mcp",
+      "source_surface": "main_runtime",
+      "mcp_server": "storyline",
+      "mcp_tool": "preview_shot",
+      "read_only": false,
+      "input_schema_digest": "3940e1a845f53650ab2413ee850999eecf6b316e4b8dba716ddc3af9f720b425",
+      "input_schema_ref": "main_runtime:preview_shot:parameters",
+      "capability_mapping": [],
+      "stage_exposure": [],
+      "exposure_scope": "global_runtime",
+      "migration": {
+        "batch": "mcp",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "capability_mapping",
+          "gateway_binding",
+          "gateway_execution"
+        ]
+      },
+      "unmapped_reason": "Live MCP tool is registered but has no Capability mapping in backend/config/capabilities.json."
+    },
+    {
+      "canonical_name": "preview_voice",
+      "source_type": "mcp",
+      "source_surface": "main_runtime",
+      "mcp_server": "storyline",
+      "mcp_tool": "preview_voice",
+      "read_only": false,
+      "input_schema_digest": "22a9bd5a0eedffde5cc4392f7dc343d08cf48d1e399780d8063ccef49aa7d974",
+      "input_schema_ref": "main_runtime:preview_voice:parameters",
+      "capability_mapping": [],
+      "stage_exposure": [],
+      "exposure_scope": "global_runtime",
+      "migration": {
+        "batch": "mcp",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "capability_mapping",
+          "gateway_binding",
+          "gateway_execution"
+        ]
+      },
+      "unmapped_reason": "Live MCP tool is registered but has no Capability mapping in backend/config/capabilities.json."
+    },
+    {
+      "canonical_name": "read_file",
+      "source_type": "native",
+      "source_surface": "main_runtime",
+      "mcp_server": "",
+      "mcp_tool": "",
+      "read_only": true,
+      "input_schema_digest": "27025a3a861597c041eabc9482ddef64adc76c06db34c017ffdf168f088bb4bf",
+      "input_schema_ref": "main_runtime:read_file:parameters",
+      "capability_mapping": [],
+      "stage_exposure": [],
+      "exposure_scope": "global_runtime",
+      "migration": {
+        "batch": "read-only native",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "capability_mapping",
+          "gateway_binding",
+          "gateway_execution"
+        ]
+      },
+      "unmapped_reason": "Native runtime tool is registered but has no Capability mapping in backend/config/capabilities.json."
+    },
+    {
+      "canonical_name": "read_inbox",
+      "source_type": "system",
+      "source_surface": "main_runtime",
+      "mcp_server": "",
+      "mcp_tool": "",
+      "read_only": false,
+      "input_schema_digest": "c8a1ac469a826ea3547ac220c7bbfdcd6b58080d4ec596ff2a0149c5ccb9b699",
+      "input_schema_ref": "main_runtime:read_inbox:parameters",
+      "capability_mapping": [],
+      "stage_exposure": [],
+      "exposure_scope": "global_runtime",
+      "migration": {
+        "batch": "integration",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "capability_mapping",
+          "gateway_binding",
+          "gateway_execution",
+          "system_side_effect_approval_contract"
+        ]
+      },
+      "unmapped_reason": "Runtime system/lifecycle tool; it is not represented by a domain Capability contract."
+    },
+    {
+      "canonical_name": "read_memory",
+      "source_type": "system",
+      "source_surface": "main_runtime",
+      "mcp_server": "",
+      "mcp_tool": "",
+      "read_only": true,
+      "input_schema_digest": "ee73ef4b19babfd7b5b6ba86edd78858b8f049e4e3bfa5fed806bdb0560bcf9a",
+      "input_schema_ref": "main_runtime:read_memory:parameters",
+      "capability_mapping": [],
+      "stage_exposure": [],
+      "exposure_scope": "global_runtime",
+      "migration": {
+        "batch": "integration",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "capability_mapping",
+          "gateway_binding",
+          "gateway_execution",
+          "system_side_effect_approval_contract"
+        ]
+      },
+      "unmapped_reason": "Runtime system/lifecycle tool; it is not represented by a domain Capability contract."
+    },
+    {
+      "canonical_name": "read_node_history",
+      "source_type": "mcp",
+      "source_surface": "main_runtime",
+      "mcp_server": "storyline",
+      "mcp_tool": "read_node_history",
+      "read_only": false,
+      "input_schema_digest": "31d885590d8619eb2f22833dc4f075335b0afb8c0e00c260e5c416efa29ff341",
+      "input_schema_ref": "main_runtime:read_node_history:parameters",
+      "capability_mapping": [],
+      "stage_exposure": [],
+      "exposure_scope": "global_runtime",
+      "migration": {
+        "batch": "mcp",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "capability_mapping",
+          "gateway_binding",
+          "gateway_execution"
+        ]
+      },
+      "unmapped_reason": "Live MCP tool is registered but has no Capability mapping in backend/config/capabilities.json."
+    },
+    {
+      "canonical_name": "read_short_film",
+      "source_type": "native",
+      "source_surface": "main_runtime",
+      "mcp_server": "",
+      "mcp_tool": "",
+      "read_only": true,
+      "input_schema_digest": "31fd03f57c7d194707b42973665619894475c20d830b62620c00cfdea7442ff2",
+      "input_schema_ref": "main_runtime:read_short_film:parameters",
+      "capability_mapping": [
+        {
+          "capability_id": "film.inspect",
+          "roles": [
+            "binding",
+            "primary"
+          ],
+          "approval": "none",
+          "preconditions": [
+            "film.exists"
+          ],
+          "outputs": [
+            "film_id",
+            "verified_result",
+            "unverified_in_code",
+            "shot_texts",
+            "subtitle_source",
+            "object_key",
+            "mp4_url",
+            "voice_failed_shots"
+          ],
+          "bindings": [
+            {
+              "kind": "native",
+              "tool": "read_short_film",
+              "server": "",
+              "priority": 100
+            }
+          ]
+        }
+      ],
+      "stage_exposure": [
+        {
+          "route_id": "audio_bgm_edit",
+          "workflow_id": "short_video_skill:bgm_edit",
+          "stage_id": "resolve_film"
+        },
+        {
+          "route_id": "audio_bgm_edit",
+          "workflow_id": "short_video_skill:bgm_edit",
+          "stage_id": "verify"
+        },
+        {
+          "route_id": "audio_edit",
+          "workflow_id": "short_video_skill:audio_edit",
+          "stage_id": "resolve_film"
+        },
+        {
+          "route_id": "audio_edit",
+          "workflow_id": "short_video_skill:audio_edit",
+          "stage_id": "verify"
+        },
+        {
+          "route_id": "audio_voice_edit",
+          "workflow_id": "short_video_skill:voice_edit",
+          "stage_id": "resolve_film"
+        },
+        {
+          "route_id": "audio_voice_edit",
+          "workflow_id": "short_video_skill:voice_edit",
+          "stage_id": "verify"
+        },
+        {
+          "route_id": "video_create_direct",
+          "workflow_id": "short_video_skill:video_create_direct",
+          "stage_id": "verify"
+        },
+        {
+          "route_id": "video_create_planned",
+          "workflow_id": "short_video_skill:video_create_planned",
+          "stage_id": "verify"
+        },
+        {
+          "route_id": "video_edit",
+          "workflow_id": "short_video_skill:video_edit",
+          "stage_id": "edit_shot"
+        },
+        {
+          "route_id": "video_edit",
+          "workflow_id": "short_video_skill:video_edit",
+          "stage_id": "resolve_film"
+        },
+        {
+          "route_id": "video_edit",
+          "workflow_id": "short_video_skill:video_edit",
+          "stage_id": "verify"
+        },
+        {
+          "route_id": "video_export",
+          "workflow_id": "short_video_skill:video_export",
+          "stage_id": "resolve_film"
+        },
+        {
+          "route_id": "video_render",
+          "workflow_id": "short_video_skill:video_render",
+          "stage_id": "resolve_film"
+        },
+        {
+          "route_id": "video_render",
+          "workflow_id": "short_video_skill:video_render",
+          "stage_id": "verify"
+        }
+      ],
+      "exposure_scope": "capability_stage",
+      "migration": {
+        "batch": "read-only native",
+        "gateway_status": "pilot_partial",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "gateway_route_scope"
+        ]
+      },
+      "unmapped_reason": ""
+    },
+    {
+      "canonical_name": "render_short_film",
+      "source_type": "mcp",
+      "source_surface": "main_runtime",
+      "mcp_server": "storyline",
+      "mcp_tool": "render_short_film",
+      "read_only": false,
+      "input_schema_digest": "b0e88c8940fdc6ffb303daf4cd609be8e8567c234dcf41620a4dc28ad18318b9",
+      "input_schema_ref": "main_runtime:render_short_film:parameters",
+      "capability_mapping": [
+        {
+          "capability_id": "film.render",
+          "roles": [
+            "primary"
+          ],
+          "approval": "required",
+          "preconditions": [
+            "film.exists"
+          ],
+          "outputs": [
+            "film_id",
+            "video",
+            "media_url",
+            "duration",
+            "size_mb",
+            "voice",
+            "title",
+            "voice_failed_shots"
+          ],
+          "bindings": []
+        }
+      ],
+      "stage_exposure": [
+        {
+          "route_id": "video_edit",
+          "workflow_id": "short_video_skill:video_edit",
+          "stage_id": "render"
+        },
+        {
+          "route_id": "video_render",
+          "workflow_id": "short_video_skill:video_render",
+          "stage_id": "render"
+        }
+      ],
+      "exposure_scope": "capability_stage",
+      "migration": {
+        "batch": "mcp",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "artifact_contract",
+          "gateway_execution",
+          "gateway_route_scope",
+          "real_mcp_gateway_execution_sample"
+        ]
+      },
+      "unmapped_reason": ""
+    },
+    {
+      "canonical_name": "render_status",
+      "source_type": "mcp",
+      "source_surface": "main_runtime",
+      "mcp_server": "storyline",
+      "mcp_tool": "render_status",
+      "read_only": false,
+      "input_schema_digest": "3dcab54fdb91e8fa5667e08104d19eafe65b5e5403b9e7c8cb0371e7146b56ab",
+      "input_schema_ref": "main_runtime:render_status:parameters",
+      "capability_mapping": [],
+      "stage_exposure": [],
+      "exposure_scope": "global_runtime",
+      "migration": {
+        "batch": "mcp",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "capability_mapping",
+          "gateway_binding",
+          "gateway_execution"
+        ]
+      },
+      "unmapped_reason": "Live MCP tool is registered but has no Capability mapping in backend/config/capabilities.json."
+    },
+    {
+      "canonical_name": "render_video",
+      "source_type": "mcp",
+      "source_surface": "main_runtime",
+      "mcp_server": "storyline",
+      "mcp_tool": "render_video",
+      "read_only": false,
+      "input_schema_digest": "a9daf7313cf2678d247bad51d853293a73cdb7f569013791782a16ff13139b56",
+      "input_schema_ref": "main_runtime:render_video:parameters",
+      "capability_mapping": [],
+      "stage_exposure": [],
+      "exposure_scope": "global_runtime",
+      "migration": {
+        "batch": "mcp",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "capability_mapping",
+          "gateway_binding",
+          "gateway_execution"
+        ]
+      },
+      "unmapped_reason": "Live MCP tool is registered but has no Capability mapping in backend/config/capabilities.json."
+    },
+    {
+      "canonical_name": "render_web",
+      "source_type": "mcp",
+      "source_surface": "main_runtime",
+      "mcp_server": "storyline",
+      "mcp_tool": "render_web",
+      "read_only": false,
+      "input_schema_digest": "3c965b2aa87385bc21c4f904260c1b356f18890736b5d09793938a7dd862ed58",
+      "input_schema_ref": "main_runtime:render_web:parameters",
+      "capability_mapping": [],
+      "stage_exposure": [],
+      "exposure_scope": "global_runtime",
+      "migration": {
+        "batch": "mcp",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "capability_mapping",
+          "gateway_binding",
+          "gateway_execution"
+        ]
+      },
+      "unmapped_reason": "Live MCP tool is registered but has no Capability mapping in backend/config/capabilities.json."
+    },
+    {
+      "canonical_name": "rerun_from",
+      "source_type": "native",
+      "source_surface": "main_runtime",
+      "mcp_server": "",
+      "mcp_tool": "",
+      "read_only": false,
+      "input_schema_digest": "2d245bdfb54f74535cd895ffe4011759abf2f9a82305d3ffb1ce77b1a078940e",
+      "input_schema_ref": "main_runtime:rerun_from:parameters",
+      "capability_mapping": [],
+      "stage_exposure": [],
+      "exposure_scope": "global_runtime",
+      "migration": {
+        "batch": "write native",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "capability_mapping",
+          "gateway_binding",
+          "gateway_execution"
+        ]
+      },
+      "unmapped_reason": "Native runtime tool is registered but has no Capability mapping in backend/config/capabilities.json."
+    },
+    {
+      "canonical_name": "reshoot_shot",
+      "source_type": "native",
+      "source_surface": "main_runtime",
+      "mcp_server": "",
+      "mcp_tool": "",
+      "read_only": false,
+      "input_schema_digest": "4173077e33d6b7474b4bd6b6434071a29e7b575257da4daa2390238ed8917f19",
+      "input_schema_ref": "main_runtime:reshoot_shot:parameters",
+      "capability_mapping": [
+        {
+          "capability_id": "film.reshoot",
+          "roles": [
+            "primary"
+          ],
+          "approval": "required",
+          "preconditions": [
+            "film.exists"
+          ],
+          "outputs": [
+            "film_id",
+            "shot",
+            "stills",
+            "verdict",
+            "content",
+            "vivid"
+          ],
+          "bindings": []
+        }
+      ],
+      "stage_exposure": [
+        {
+          "route_id": "video_edit",
+          "workflow_id": "short_video_skill:video_edit",
+          "stage_id": "edit_shot"
+        }
+      ],
+      "exposure_scope": "capability_stage",
+      "migration": {
+        "batch": "write native",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "artifact_contract",
+          "gateway_execution",
+          "gateway_route_scope"
+        ]
+      },
+      "unmapped_reason": ""
+    },
+    {
+      "canonical_name": "run",
+      "source_type": "native",
+      "source_surface": "main_runtime",
+      "mcp_server": "",
+      "mcp_tool": "",
+      "read_only": false,
+      "input_schema_digest": "afa23a79645fc0ac5b121f1a8d402482f4a56f017d34edc823ae5505bd2f89de",
+      "input_schema_ref": "main_runtime:run:parameters",
+      "capability_mapping": [],
+      "stage_exposure": [],
+      "exposure_scope": "global_runtime",
+      "migration": {
+        "batch": "write native",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "capability_mapping",
+          "gateway_binding",
+          "gateway_execution"
+        ]
+      },
+      "unmapped_reason": "Native runtime tool is registered but has no Capability mapping in backend/config/capabilities.json."
+    },
+    {
+      "canonical_name": "script_template_rec",
+      "source_type": "mcp",
+      "source_surface": "main_runtime",
+      "mcp_server": "storyline",
+      "mcp_tool": "script_template_rec",
+      "read_only": false,
+      "input_schema_digest": "38fc1131b385c9148e4bd5ea79b3474a702f7e19da05bec7375687f6c16362ce",
+      "input_schema_ref": "main_runtime:script_template_rec:parameters",
+      "capability_mapping": [],
+      "stage_exposure": [],
+      "exposure_scope": "global_runtime",
+      "migration": {
+        "batch": "mcp",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "capability_mapping",
+          "gateway_binding",
+          "gateway_execution"
+        ]
+      },
+      "unmapped_reason": "Live MCP tool is registered but has no Capability mapping in backend/config/capabilities.json."
+    },
+    {
+      "canonical_name": "search_media",
+      "source_type": "mcp",
+      "source_surface": "main_runtime",
+      "mcp_server": "storyline",
+      "mcp_tool": "search_media",
+      "read_only": false,
+      "input_schema_digest": "12177a14238760b165d21d22fbd28ef60511f620016aab060f678f07d56a0ece",
+      "input_schema_ref": "main_runtime:search_media:parameters",
+      "capability_mapping": [],
+      "stage_exposure": [],
+      "exposure_scope": "global_runtime",
+      "migration": {
+        "batch": "mcp",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "capability_mapping",
+          "gateway_binding",
+          "gateway_execution"
+        ]
+      },
+      "unmapped_reason": "Live MCP tool is registered but has no Capability mapping in backend/config/capabilities.json."
+    },
+    {
+      "canonical_name": "select_BGM",
+      "source_type": "mcp",
+      "source_surface": "main_runtime",
+      "mcp_server": "storyline",
+      "mcp_tool": "select_BGM",
+      "read_only": false,
+      "input_schema_digest": "2fd3ee049913e9d439c8820b4529ee3cf60a0b94c0ef5bb81d805b4b78233703",
+      "input_schema_ref": "main_runtime:select_BGM:parameters",
+      "capability_mapping": [],
+      "stage_exposure": [],
+      "exposure_scope": "global_runtime",
+      "migration": {
+        "batch": "mcp",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "capability_mapping",
+          "gateway_binding",
+          "gateway_execution"
+        ]
+      },
+      "unmapped_reason": "Live MCP tool is registered but has no Capability mapping in backend/config/capabilities.json."
+    },
+    {
+      "canonical_name": "send_message",
+      "source_type": "system",
+      "source_surface": "main_runtime",
+      "mcp_server": "",
+      "mcp_tool": "",
+      "read_only": false,
+      "input_schema_digest": "78b8cdeff284a5116aed3cc468dd5dc2ca0c0c719f70ee04530f0a47598416fc",
+      "input_schema_ref": "main_runtime:send_message:parameters",
+      "capability_mapping": [],
+      "stage_exposure": [],
+      "exposure_scope": "global_runtime",
+      "migration": {
+        "batch": "integration",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "capability_mapping",
+          "gateway_binding",
+          "gateway_execution",
+          "system_side_effect_approval_contract"
+        ]
+      },
+      "unmapped_reason": "Runtime system/lifecycle tool; it is not represented by a domain Capability contract."
+    },
+    {
+      "canonical_name": "set_film_bgm",
+      "source_type": "native",
+      "source_surface": "main_runtime",
+      "mcp_server": "",
+      "mcp_tool": "",
+      "read_only": false,
+      "input_schema_digest": "5a1f558b46096541424a7c901bb82fc59bfee30934cd865ef70d45c2a530ae07",
+      "input_schema_ref": "main_runtime:set_film_bgm:parameters",
+      "capability_mapping": [
+        {
+          "capability_id": "film.replace_bgm",
+          "roles": [
+            "binding",
+            "primary"
+          ],
+          "approval": "required",
+          "preconditions": [
+            "film.exists",
+            "film.has_object_key",
+            "material.is_audio"
+          ],
+          "outputs": [
+            "video_object_key",
+            "bgm_metadata",
+            "media_url"
+          ],
+          "bindings": [
+            {
+              "kind": "native",
+              "tool": "set_film_bgm",
+              "server": "",
+              "priority": 100
+            }
+          ]
+        }
+      ],
+      "stage_exposure": [
+        {
+          "route_id": "audio_bgm_edit",
+          "workflow_id": "short_video_skill:bgm_edit",
+          "stage_id": "apply_bgm"
+        },
+        {
+          "route_id": "audio_edit",
+          "workflow_id": "short_video_skill:audio_edit",
+          "stage_id": "replace_bgm"
+        }
+      ],
+      "exposure_scope": "capability_stage",
+      "migration": {
+        "batch": "write native",
+        "gateway_status": "pilot_partial",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "gateway_route_scope"
+        ]
+      },
+      "unmapped_reason": ""
+    },
+    {
+      "canonical_name": "spawn_subagent",
+      "source_type": "system",
+      "source_surface": "main_runtime",
+      "mcp_server": "",
+      "mcp_tool": "",
+      "read_only": false,
+      "input_schema_digest": "6668bf118c3809564858ffddfa36819c67b0e8333fb61ba011c8896d66936a40",
+      "input_schema_ref": "main_runtime:spawn_subagent:parameters",
+      "capability_mapping": [],
+      "stage_exposure": [],
+      "exposure_scope": "global_runtime",
+      "migration": {
+        "batch": "integration",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "capability_mapping",
+          "gateway_binding",
+          "gateway_execution",
+          "system_side_effect_approval_contract"
+        ]
+      },
+      "unmapped_reason": "Runtime system/lifecycle tool; it is not represented by a domain Capability contract."
+    },
+    {
+      "canonical_name": "speech_rough_cut",
+      "source_type": "mcp",
+      "source_surface": "main_runtime",
+      "mcp_server": "storyline",
+      "mcp_tool": "speech_rough_cut",
+      "read_only": false,
+      "input_schema_digest": "000cc9d96ddc603670f43f47254f78020fa3341229303d0b114456917e1b3e35",
+      "input_schema_ref": "main_runtime:speech_rough_cut:parameters",
+      "capability_mapping": [],
+      "stage_exposure": [],
+      "exposure_scope": "global_runtime",
+      "migration": {
+        "batch": "mcp",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "capability_mapping",
+          "gateway_binding",
+          "gateway_execution"
+        ]
+      },
+      "unmapped_reason": "Live MCP tool is registered but has no Capability mapping in backend/config/capabilities.json."
+    },
+    {
+      "canonical_name": "split_shots",
+      "source_type": "mcp",
+      "source_surface": "main_runtime",
+      "mcp_server": "storyline",
+      "mcp_tool": "split_shots",
+      "read_only": false,
+      "input_schema_digest": "acd77e05aba386abab973cf6d15778a7dabc521369791237f35e391195be7b3a",
+      "input_schema_ref": "main_runtime:split_shots:parameters",
+      "capability_mapping": [],
+      "stage_exposure": [],
+      "exposure_scope": "global_runtime",
+      "migration": {
+        "batch": "mcp",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "capability_mapping",
+          "gateway_binding",
+          "gateway_execution"
+        ]
+      },
+      "unmapped_reason": "Live MCP tool is registered but has no Capability mapping in backend/config/capabilities.json."
+    },
+    {
+      "canonical_name": "start_subagent",
+      "source_type": "system",
+      "source_surface": "main_runtime",
+      "mcp_server": "",
+      "mcp_tool": "",
+      "read_only": false,
+      "input_schema_digest": "956aba4c70a8e3099286806827beda9f5658f3417a7bd770dc31a4a483894247",
+      "input_schema_ref": "main_runtime:start_subagent:parameters",
+      "capability_mapping": [],
+      "stage_exposure": [],
+      "exposure_scope": "global_runtime",
+      "migration": {
+        "batch": "integration",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "capability_mapping",
+          "gateway_binding",
+          "gateway_execution",
+          "system_side_effect_approval_contract"
+        ]
+      },
+      "unmapped_reason": "Runtime system/lifecycle tool; it is not represented by a domain Capability contract."
+    },
+    {
+      "canonical_name": "submit_plan",
+      "source_type": "meta",
+      "source_surface": "planning_round",
+      "mcp_server": "",
+      "mcp_tool": "",
+      "read_only": true,
+      "input_schema_digest": "b20ed16a9613f6b2a5d867d1b9571ab701d813808a926ae66c907d2c84f6ca98",
+      "input_schema_ref": "planning_round:submit_plan:parameters",
+      "capability_mapping": [],
+      "stage_exposure": [],
+      "exposure_scope": "planning_round",
+      "migration": {
+        "batch": "integration",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "capability_mapping",
+          "gateway_binding",
+          "gateway_execution",
+          "system_side_effect_approval_contract"
+        ]
+      },
+      "unmapped_reason": "Planning/confirmation meta tool; it belongs to the planning round and has no domain Capability/Route/Workflow contract."
+    },
+    {
+      "canonical_name": "team_status",
+      "source_type": "system",
+      "source_surface": "main_runtime",
+      "mcp_server": "",
+      "mcp_tool": "",
+      "read_only": true,
+      "input_schema_digest": "c8a1ac469a826ea3547ac220c7bbfdcd6b58080d4ec596ff2a0149c5ccb9b699",
+      "input_schema_ref": "main_runtime:team_status:parameters",
+      "capability_mapping": [],
+      "stage_exposure": [],
+      "exposure_scope": "global_runtime",
+      "migration": {
+        "batch": "integration",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "capability_mapping",
+          "gateway_binding",
+          "gateway_execution",
+          "system_side_effect_approval_contract"
+        ]
+      },
+      "unmapped_reason": "Runtime system/lifecycle tool; it is not represented by a domain Capability contract."
+    },
+    {
+      "canonical_name": "text_rec",
+      "source_type": "mcp",
+      "source_surface": "main_runtime",
+      "mcp_server": "storyline",
+      "mcp_tool": "text_rec",
+      "read_only": false,
+      "input_schema_digest": "f35392a1d71b024814e326b1ea60878ac1cc74987400e0fc618f18eb4677b533",
+      "input_schema_ref": "main_runtime:text_rec:parameters",
+      "capability_mapping": [],
+      "stage_exposure": [],
+      "exposure_scope": "global_runtime",
+      "migration": {
+        "batch": "mcp",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "capability_mapping",
+          "gateway_binding",
+          "gateway_execution"
+        ]
+      },
+      "unmapped_reason": "Live MCP tool is registered but has no Capability mapping in backend/config/capabilities.json."
+    },
+    {
+      "canonical_name": "transition_rec",
+      "source_type": "mcp",
+      "source_surface": "main_runtime",
+      "mcp_server": "storyline",
+      "mcp_tool": "transition_rec",
+      "read_only": false,
+      "input_schema_digest": "1fc625c5f7f3abce6840cce6b9c84cd593b20f68ea222bb000d0a91af6ace271",
+      "input_schema_ref": "main_runtime:transition_rec:parameters",
+      "capability_mapping": [],
+      "stage_exposure": [],
+      "exposure_scope": "global_runtime",
+      "migration": {
+        "batch": "mcp",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "capability_mapping",
+          "gateway_binding",
+          "gateway_execution"
+        ]
+      },
+      "unmapped_reason": "Live MCP tool is registered but has no Capability mapping in backend/config/capabilities.json."
+    },
+    {
+      "canonical_name": "understand_clips",
+      "source_type": "mcp",
+      "source_surface": "main_runtime",
+      "mcp_server": "storyline",
+      "mcp_tool": "understand_clips",
+      "read_only": false,
+      "input_schema_digest": "cbda67ab6bd79a085fe920b424533452f880f7bf9aeb4f1cb7b457036f542a47",
+      "input_schema_ref": "main_runtime:understand_clips:parameters",
+      "capability_mapping": [],
+      "stage_exposure": [],
+      "exposure_scope": "global_runtime",
+      "migration": {
+        "batch": "mcp",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "capability_mapping",
+          "gateway_binding",
+          "gateway_execution"
+        ]
+      },
+      "unmapped_reason": "Live MCP tool is registered but has no Capability mapping in backend/config/capabilities.json."
+    },
+    {
+      "canonical_name": "update_memory",
+      "source_type": "system",
+      "source_surface": "main_runtime",
+      "mcp_server": "",
+      "mcp_tool": "",
+      "read_only": false,
+      "input_schema_digest": "d32a9508e3411c8101d3ca0b5059ad0deb2763c76db99080ce6d90fedd2a68e7",
+      "input_schema_ref": "main_runtime:update_memory:parameters",
+      "capability_mapping": [],
+      "stage_exposure": [],
+      "exposure_scope": "global_runtime",
+      "migration": {
+        "batch": "integration",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "capability_mapping",
+          "gateway_binding",
+          "gateway_execution",
+          "system_side_effect_approval_contract"
+        ]
+      },
+      "unmapped_reason": "Runtime system/lifecycle tool; it is not represented by a domain Capability contract."
+    },
+    {
+      "canonical_name": "voice_short_film",
+      "source_type": "native",
+      "source_surface": "main_runtime",
+      "mcp_server": "",
+      "mcp_tool": "",
+      "read_only": false,
+      "input_schema_digest": "6d1fa7a706d8fb3010e0081579bb3d1cf92eae9f4e3565cb4e1363f6413681a6",
+      "input_schema_ref": "main_runtime:voice_short_film:parameters",
+      "capability_mapping": [
+        {
+          "capability_id": "film.voiceover",
+          "roles": [
+            "primary"
+          ],
+          "approval": "required",
+          "preconditions": [
+            "film.exists",
+            "film.subtitles_verified"
+          ],
+          "outputs": [
+            "video_object_key",
+            "voice_profile",
+            "media_url"
+          ],
+          "bindings": []
+        }
+      ],
+      "stage_exposure": [
+        {
+          "route_id": "audio_edit",
+          "workflow_id": "short_video_skill:audio_edit",
+          "stage_id": "generate_voice"
+        },
+        {
+          "route_id": "audio_voice_edit",
+          "workflow_id": "short_video_skill:voice_edit",
+          "stage_id": "generate_voice"
+        }
+      ],
+      "exposure_scope": "capability_stage",
+      "migration": {
+        "batch": "write native",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "artifact_contract",
+          "gateway_execution",
+          "gateway_route_scope"
+        ]
+      },
+      "unmapped_reason": ""
+    },
+    {
+      "canonical_name": "web_search",
+      "source_type": "native",
+      "source_surface": "main_runtime",
+      "mcp_server": "",
+      "mcp_tool": "",
+      "read_only": true,
+      "input_schema_digest": "f5eeb70221d9459cb06fa4d5ab5f9818afd39c5c08ccf2566e12ad88e5d2f523",
+      "input_schema_ref": "main_runtime:web_search:parameters",
+      "capability_mapping": [
+        {
+          "capability_id": "video.search",
+          "roles": [
+            "primary"
+          ],
+          "approval": "none",
+          "preconditions": [],
+          "outputs": [
+            "results"
+          ],
+          "bindings": []
+        }
+      ],
+      "stage_exposure": [
+        {
+          "route_id": "video_create_direct",
+          "workflow_id": "short_video_skill:video_create_direct",
+          "stage_id": "create"
+        },
+        {
+          "route_id": "video_create_planned",
+          "workflow_id": "short_video_skill:video_create_planned",
+          "stage_id": "plan_storyboard"
+        }
+      ],
+      "exposure_scope": "capability_stage",
+      "migration": {
+        "batch": "read-only native",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "artifact_contract",
+          "gateway_execution",
+          "gateway_route_scope"
+        ]
+      },
+      "unmapped_reason": ""
+    },
+    {
+      "canonical_name": "write_file",
+      "source_type": "native",
+      "source_surface": "main_runtime",
+      "mcp_server": "",
+      "mcp_tool": "",
+      "read_only": false,
+      "input_schema_digest": "49749dabfcb8d16896b1576402913bf2eb1e45b4cbaedbd63525ddf2655649f8",
+      "input_schema_ref": "main_runtime:write_file:parameters",
+      "capability_mapping": [],
+      "stage_exposure": [],
+      "exposure_scope": "global_runtime",
+      "migration": {
+        "batch": "write native",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "capability_mapping",
+          "gateway_binding",
+          "gateway_execution"
+        ]
+      },
+      "unmapped_reason": "Native runtime tool is registered but has no Capability mapping in backend/config/capabilities.json."
+    },
+    {
+      "canonical_name": "write_short_shots",
+      "source_type": "mcp",
+      "source_surface": "main_runtime",
+      "mcp_server": "storyline",
+      "mcp_tool": "write_short_shots",
+      "read_only": false,
+      "input_schema_digest": "7461a78a3a276ddf67ad8ff887ca9b88483262aeb4e0a9ee9e35487942fb8591",
+      "input_schema_ref": "main_runtime:write_short_shots:parameters",
+      "capability_mapping": [],
+      "stage_exposure": [],
+      "exposure_scope": "global_runtime",
+      "migration": {
+        "batch": "mcp",
+        "gateway_status": "not_started",
+        "fully_migrated": false,
+        "contract_gaps": [
+          "capability_mapping",
+          "gateway_binding",
+          "gateway_execution"
+        ]
+      },
+      "unmapped_reason": "Live MCP tool is registered but has no Capability mapping in backend/config/capabilities.json."
+    }
+  ]
+}

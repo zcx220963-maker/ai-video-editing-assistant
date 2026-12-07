@@ -25,6 +25,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -105,29 +106,86 @@ def _assemble(work: Path, n: int, fps: int, out: Path) -> None:
     _run(cmd, timeout=max(120.0, n * 2.0))
 
 
-def _chrome_frame(chrome: str, target: str, t_ms: int, png: Path,
-                  w: int, h: int) -> None:
-    """截一帧：虚拟时钟快进到 t_ms 再截图（确定性动画帧）。"""
+def _playwright_frame(chrome: str, target: str, t_ms: int, png: Path,
+                      w: int, h: int) -> None:
+    """用 Playwright 驱动本机 Chrome/Edge 截一帧。
+
+    不能只依赖 `chrome --screenshot`：Windows 上实测 Edge 命令行有时 0.9 秒完成，
+    有时 60 秒不退出；同一个可执行文件交给 Playwright 启动则每次都能正常关闭。
+    """
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as exc:  # noqa: BLE001 - 明确降级到 CLI 兜底
+        raise MediaError(f"Playwright 不可用：{type(exc).__name__}: {exc}") from exc
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(
+                headless=True, executable_path=chrome,
+                args=chrome_container_flags())
+            try:
+                page = browser.new_page(viewport={"width": w, "height": h})
+                page.goto(target, wait_until="load", timeout=30000)
+                # 给同步脚本一帧落地时间；页面靠 ?t= 解析期定位，不依赖 rAF 自走。
+                page.wait_for_timeout(60)
+                page.screenshot(path=str(png), omit_background=True)
+            finally:
+                browser.close()
+    except Exception as exc:  # noqa: BLE001
+        raise MediaError(
+            f"Playwright 截图失败（{type(exc).__name__}）：{str(exc)[:500]}") from exc
+
+
+def _chrome_cli_frame(chrome: str, target: str, t_ms: int, png: Path,
+                      w: int, h: int) -> None:
+    """Playwright 不可用时的命令行兜底。"""
     png.parent.mkdir(parents=True, exist_ok=True)
-    base = [chrome, "--disable-gpu", "--hide-scrollbars", *chrome_container_flags(),
-            f"--window-size={w},{h}", f"--screenshot={png}",
-            f"--virtual-time-budget={max(1, t_ms)}",
-            "--default-background-color=00000000"]
     last = ""
     # 新 headless 优先；老内核不认 --headless=new 时退回旧参数再试一次
     for headless in ("--headless=new", "--headless"):
-        cmd = [chrome, headless, *base[1:], target]
-        try:
-            _run(cmd, timeout=60.0)
-        except MediaError as e:
-            last = str(e)
-            continue
+        # Windows 上复用默认用户目录时，chrome.exe/msedge.exe 会把请求交给已经运行的
+        # 浏览器实例，自己以 0 退出，截图却不落盘。每帧使用独立 profile 才是真正的
+        # headless 子进程，也避免并发帧争抢同一个 profile 锁。
+        with tempfile.TemporaryDirectory(prefix="dg-chrome-") as profile:
+            png.unlink(missing_ok=True)
+            cmd = [
+                chrome, headless, "--disable-gpu", "--hide-scrollbars",
+                "--no-first-run", "--no-default-browser-check", "--disable-extensions",
+                f"--user-data-dir={profile}", *chrome_container_flags(),
+                f"--window-size={w},{h}", f"--screenshot={png}",
+                f"--virtual-time-budget={max(1, t_ms)}",
+                "--default-background-color=00000000", target,
+            ]
+            try:
+                _run(cmd, timeout=20.0)
+            except MediaError as e:
+                last = str(e)
+                continue
         # 退出码 0 却没落盘是真会发生的：渲染进程崩了、/dev/shm 用满。不在这儿拦下来，
         # 就是几分钟后 ffmpeg 读到一张不存在的 PNG，错误里连是哪个时刻都说不清。
         if png.exists() and png.stat().st_size > 0:
             return
         last = f"{png.name} 没落盘（浏览器退出码 0）"
     raise MediaError(f"headless 截图失败（新旧两种 headless 模式都试过）：{last}")
+
+
+def _chrome_frame(chrome: str, target: str, t_ms: int, png: Path,
+                  w: int, h: int) -> None:
+    """截一帧：Playwright 主路，命令行兜底；两条都失败才报错。"""
+    png.parent.mkdir(parents=True, exist_ok=True)
+    png.unlink(missing_ok=True)
+    primary = ""
+    try:
+        _playwright_frame(chrome, target, t_ms, png, w, h)
+    except MediaError as exc:
+        primary = str(exc)
+    if png.exists() and png.stat().st_size > 0:
+        return
+    png.unlink(missing_ok=True)
+    try:
+        _chrome_cli_frame(chrome, target, t_ms, png, w, h)
+    except MediaError as exc:
+        raise MediaError(
+            f"网页截图失败。Playwright：{primary or '未落盘'}；命令行兜底：{exc}") from exc
 
 
 def _with_t(target: str, t_ms: int) -> str:

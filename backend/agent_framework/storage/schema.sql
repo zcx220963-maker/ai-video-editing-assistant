@@ -377,3 +377,119 @@ CREATE TABLE IF NOT EXISTS retrieval_hits (
   PRIMARY KEY (session_key, url)
 );
 CREATE INDEX IF NOT EXISTS rh_session_idx ON retrieval_hits (session_key, checked_at DESC);
+
+-- ==========================================================================
+-- 分层记忆 P0（2026-12-01）：结构化记忆的四张表。
+--
+-- 为什么不直接扩 memories 表：那张表的形状是「每个用户每类一整块正文」（PK 是
+-- user_id+category，content 一段文本），召回层按行拆条目再打分。它适合「偏好/教训」
+-- 这种短句清单，但装不下结构化东西：一条记忆从哪次 run 来、置信度多少、什么时候过期、
+-- 属于用户还是某次会话/某次 run。硬塞进去会让「块正文」和「结构化字段」互相打架。
+--
+-- 所以这里补四张表，和 memories **并存**：memories 继续管「整块正文」，这四张管
+-- 条目元数据 / 参数槽 / 实体别名 / 审计。P0 只建表 + 落模块，**不接主流程**。
+-- ==========================================================================
+
+-- 条目化记忆：偏好 / 任务摘要 / 实体 / 工具教训，一条一行，带来源与置信度。
+-- scope+scope_key：user（用户级，scope_key 空）/ session（scope_key = {user}:{conv}）。
+CREATE TABLE IF NOT EXISTS memory_entries (
+  id            text PRIMARY KEY,
+  user_id       text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  category      text NOT NULL CHECK (category IN ('preference','task','entity','tool_lesson')),
+  content       text NOT NULL DEFAULT '',
+  scope         text NOT NULL DEFAULT 'user' CHECK (scope IN ('user','session')),
+  scope_key     text NOT NULL DEFAULT '',
+  source_kind   text NOT NULL DEFAULT 'agent' CHECK (source_kind IN ('agent','user','system')),
+  -- 写这条记忆的那次 run：审计与「这条为什么会出现」的唯一凭据。
+  source_run_id text,
+  confidence    double precision NOT NULL DEFAULT 1.0,
+  -- 过期时间：偏好可以长期有效，任务摘要应按天/周老化（召回层自己判，不做后台清理）。
+  expires_at    timestamptz,
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  updated_at    timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS mem_entries_user_idx
+  ON memory_entries (user_id, category, updated_at DESC);
+CREATE INDEX IF NOT EXISTS mem_entries_run_idx ON memory_entries (source_run_id);
+
+-- 参数槽：支持「参数继承」（run > session > user）。值存 **JSON 文本**而不是 jsonb：
+-- 槽值有布尔（竖屏）、数字（15 秒）、字符串（风格包名）三种，jsonb 列在 PG 引擎里走
+-- `CAST(:p AS jsonb)`、内存引擎却原样存，两个引擎会给调用方不同形状；统一成「门面
+-- 自己 json.dumps/json.loads」，两套引擎行为一致，也方便审计里肉眼读。
+CREATE TABLE IF NOT EXISTS param_slots (
+  user_id       text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  scope         text NOT NULL CHECK (scope IN ('user','session','run')),
+  -- user 作用域留空；session 放 {user}:{conv}；run 放 run_id。三者拼成主键的一部分，
+  -- 所以同一个 slot_key 能同时存在三档，解析时按优先级取第一个非空值。
+  scope_key     text NOT NULL DEFAULT '',
+  slot_key      text NOT NULL,
+  value         text NOT NULL DEFAULT 'null',
+  source_run_id text,
+  updated_at    timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, scope, scope_key, slot_key)
+);
+CREATE INDEX IF NOT EXISTS param_slots_user_idx ON param_slots (user_id, slot_key);
+
+-- 实体别名：指代消解用。「上次那条蓝天片子」→ film_id，靠这张表。
+-- alias 存归一后的写法（小写、去空白与标点）；命中判据在 memory/aliases.py（纯函数）。
+CREATE TABLE IF NOT EXISTS entity_alias (
+  user_id       text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  alias         text NOT NULL,
+  entity_type   text NOT NULL CHECK (entity_type IN ('film','material','style','conversation')),
+  entity_id     text NOT NULL,
+  confidence    double precision NOT NULL DEFAULT 1.0,
+  source_run_id text,
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, alias, entity_type)
+);
+CREATE INDEX IF NOT EXISTS entity_alias_id_idx ON entity_alias (user_id, entity_id);
+
+-- 记忆审计：谁在什么时候写了/召回了/继承了什么。映射与审计都在这张表里对账，
+-- 不引第二个数据库（项目的主库就是 PostgreSQL）。
+CREATE TABLE IF NOT EXISTS memory_audit (
+  id         text PRIMARY KEY,
+  user_id    text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  run_id     text,
+  op         text NOT NULL CHECK (op IN ('write','recall','resolve','inherit','forget')),
+  table_name text NOT NULL,
+  row_key    text NOT NULL,
+  detail     jsonb NOT NULL DEFAULT '{}',
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS memory_audit_user_idx
+  ON memory_audit (user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS memory_audit_run_idx ON memory_audit (run_id);
+
+-- Memory v2 事件账本：业务代码先写这里，再由后台任务同步到 Graphiti。
+-- 一个对话就是一部主片；film_id 默认与 conversation_id 相同。
+-- graph_status 只描述 Graphiti 同步进度，不影响主 Agent 与渲染流程。
+CREATE TABLE IF NOT EXISTS memory_events (
+  id                  text PRIMARY KEY,
+  user_id             text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  conversation_id     text NOT NULL,
+  film_id             text NOT NULL,
+  artifact_id         text,
+  version_id          text,
+  render_job_id       text,
+  run_id              text,
+  agent_role          text,
+  event_type          text NOT NULL,
+  payload             jsonb NOT NULL DEFAULT '{}',
+  evidence            jsonb NOT NULL DEFAULT '{}',
+  dedupe_key          text NOT NULL UNIQUE,
+  graph_group_id      text NOT NULL,
+  graph_status        text NOT NULL DEFAULT 'pending'
+                      CHECK (graph_status IN ('pending','processing','done','error')),
+  graph_episode_uuid  text,
+  error               text,
+  reference_time      timestamptz NOT NULL DEFAULT now(),
+  created_at          timestamptz NOT NULL DEFAULT now(),
+  updated_at          timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS memory_events_film_idx
+  ON memory_events (user_id, conversation_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS memory_events_version_idx
+  ON memory_events (conversation_id, version_id);
+CREATE INDEX IF NOT EXISTS memory_events_run_idx ON memory_events (run_id);
+CREATE INDEX IF NOT EXISTS memory_events_graph_idx
+  ON memory_events (graph_status, updated_at);

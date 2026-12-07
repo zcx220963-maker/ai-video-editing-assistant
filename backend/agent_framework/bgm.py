@@ -32,6 +32,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from typing import Any
 
@@ -190,7 +191,8 @@ async def mix_into(track: Path | None, dst: Path, *, storage: Any, user_id: str,
     if got is None:
         return track, None
     try:
-        out = mx.add_bgm(track, dst, total_sec=total_sec, bgm=got["path"])
+        out = await mx.add_bgm_async(
+            track, dst, total_sec=total_sec, bgm=got["path"])
     except Exception:  # noqa: BLE001 —— 混音失败就用原轨，不拿配乐换掉整条片子
         return track, None
     return out, got

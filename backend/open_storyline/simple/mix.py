@@ -16,12 +16,13 @@ mix 管配乐（哪首歌 + 怎么压到旁白之下）。
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import os
 from pathlib import Path
 
 from .bgmloop import seamless_loop as _seamless_loop
-from .ffmpeg import run
+from .ffmpeg import run, run_async_atomic
 from .kernel import KernelError
 
 #: BGM 音量（相对旁白）。有侧链闪避之后可以给到 0.20；0.12 是"没有闪避时"的保守值。
@@ -82,11 +83,60 @@ def add_bgm(track: Path | None, dst: Path, *, total_sec: float, bgm: Path,
             "-filter_complex",
             f"[1:a]volume={gain},atrim=0:{total:.3f},asetpts=PTS-STARTPTS,"
             f"afade=t=in:st=0:d={fade_in:.3f},"
-            f"afade=t=out:st={out_at:.3f}:d={fade_out:.3f}[bg];"
+            f"afade=t=out:st={out_at:.3f}:d={fade_out:.3f},"
+            f"aformat=sample_fmts=fltp:sample_rates=48000:"
+            f"channel_layouts=stereo[bg];"
             f"[0:a]asplit=2[vo][key];"
-            f"[bg][key]sidechaincompress=threshold=0.03:ratio=6:attack=15:release=350[duck];"
-            f"[vo][duck]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[a]",
+            f"[key]aformat=sample_fmts=fltp:sample_rates=48000:"
+            f"channel_layouts=stereo[keyf];"
+            f"[bg][keyf]sidechaincompress="
+            f"threshold=0.03:ratio=6:attack=15:release=350[duck];"
+            # 旧版 ffmpeg 的 amix 没有 normalize 参数，默认会把两路各压 6 dB；
+            # 紧跟 volume=2 把这 6 dB 补回来，保持旁白与旧行为同响度。
+            f"[vo][duck]amix=inputs=2:duration=first:dropout_transition=0,"
+            f"volume=2[a]",
             "-map", "[a]", "-c:a", "aac", "-b:a", "160k", str(dst)])
+    if not dst.exists() or dst.stat().st_size < 1024:
+        raise KernelError("voice", "配乐混音失败（产物为空）")
+    return dst
+
+
+async def add_bgm_async(track: Path | None, dst: Path, *, total_sec: float,
+                        bgm: Path, gain: float = BGM_GAIN) -> Path:
+    """`add_bgm` 的可取消异步版本；无缝循环预处理放到线程里。"""
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    total = max(1.0, float(total_sec))
+    fade_out = min(BGM_FADE_OUT, total * 0.5)
+    out_at = max(0.0, total - fade_out)
+    loop = await asyncio.to_thread(_seamless_loop, bgm, dst.parent)
+    fade_in = min(BGM_FADE_IN, total * 0.5)
+    if track is None or not Path(track).exists():
+        args = [
+            "-stream_loop", "-1", "-i", str(loop),
+            "-filter_complex",
+            f"[0:a]volume={BGM_SOLO_GAIN},atrim=0:{total:.3f},asetpts=PTS-STARTPTS,"
+            f"afade=t=in:st=0:d={fade_in:.3f},"
+            f"afade=t=out:st={out_at:.3f}:d={fade_out:.3f}[a]",
+            "-map", "[a]", "-c:a", "aac", "-b:a", "192k", str(dst),
+        ]
+    else:
+        args = [
+            "-i", str(track), "-stream_loop", "-1", "-i", str(loop),
+            "-filter_complex",
+            f"[1:a]volume={gain},atrim=0:{total:.3f},asetpts=PTS-STARTPTS,"
+            f"afade=t=in:st=0:d={fade_in:.3f},"
+            f"afade=t=out:st={out_at:.3f}:d={fade_out:.3f},"
+            f"aformat=sample_fmts=fltp:sample_rates=48000:"
+            f"channel_layouts=stereo[bg];"
+            f"[0:a]asplit=2[vo][key];"
+            f"[key]aformat=sample_fmts=fltp:sample_rates=48000:"
+            f"channel_layouts=stereo[keyf];"
+            f"[bg][keyf]sidechaincompress="
+            f"threshold=0.03:ratio=6:attack=15:release=350[duck];"
+            f"[vo][duck]amix=inputs=2:duration=first:dropout_transition=0,volume=2[a]",
+            "-map", "[a]", "-c:a", "aac", "-b:a", "160k", str(dst),
+        ]
+    await run_async_atomic(args, dst)
     if not dst.exists() or dst.stat().st_size < 1024:
         raise KernelError("voice", "配乐混音失败（产物为空）")
     return dst

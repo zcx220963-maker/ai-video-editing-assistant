@@ -48,6 +48,26 @@ def dir_of(film_id: str) -> Path:
     return root() / film_id
 
 
+def _subtitles(plan: dict[str, Any], secs: list[float]) -> list[dict[str, Any]]:
+    """把逐镜字幕从分镜里抽成工程级稳定副本。
+
+    未来分镜内部字段可以演进，但 ``subtitles`` 的读取契约不变：
+    ``[{shot, text, sec}]``。读字幕的人不需要再猜计划结构，也不需要
+    ``read_node_history``。
+    """
+    rows: list[dict[str, Any]] = []
+    for i, shot in enumerate((plan or {}).get("shots") or []):
+        text = str((shot or {}).get("text") or "").strip()
+        if not text:
+            continue
+        rows.append({
+            "shot": i + 1,
+            "text": text,
+            "sec": round(float(secs[i]), 2) if i < len(secs) else None,
+        })
+    return rows
+
+
 def save(film_id: str, *, code: str, prompt: str, seconds: float, aspect: str,
          fps: int, plan: dict[str, Any], secs: list[float], kinds: list[str],
          bodies: list[str], audit: dict[str, Any] | None = None,
@@ -71,6 +91,8 @@ def save(film_id: str, *, code: str, prompt: str, seconds: float, aspect: str,
     for i, body in enumerate(bodies):
         (d / f"s{i + 1:02d}.tsx").write_text(body, encoding="utf-8")
 
+    rounded_secs = [round(float(s), 2) for s in secs]
+    plan = plan or {}
     doc = {
         "id": film_id,
         "created_at": time.time(),
@@ -80,8 +102,10 @@ def save(film_id: str, *, code: str, prompt: str, seconds: float, aspect: str,
         "fps": int(fps),
         "mode": mode or "",
         "title": str((plan or {}).get("title") or ""),
-        "plan": plan or {},
-        "secs": [round(float(s), 2) for s in secs],
+        "plan": plan,
+        "secs": rounded_secs,
+        "subtitles": _subtitles(plan, rounded_secs),
+        "subtitle_source": "plan.shots[].text",
         "kinds": list(kinds),
         "bodies": list(bodies),
         "audit": audit or {},
@@ -111,6 +135,10 @@ def update(film_id: str, **fields: Any) -> dict[str, Any]:
     """改几个字段再存回去（改一镜之后用）。"""
     doc = load(film_id)
     doc.update(fields)
+    if "subtitles" not in fields and ("plan" in fields or "secs" in fields):
+        doc["subtitles"] = _subtitles(
+            doc.get("plan") or {}, [float(v) for v in (doc.get("secs") or [])])
+        doc["subtitle_source"] = "plan.shots[].text"
     (dir_of(film_id) / "film.json").write_text(
         json.dumps(doc, ensure_ascii=False, indent=1), encoding="utf-8")
     return doc
@@ -141,6 +169,11 @@ def list_recent(limit: int = LIST_LIMIT) -> list[dict[str, Any]]:
             "mode": doc.get("mode") or "",
             "shots": len(doc.get("bodies") or []),
             "calls": doc.get("calls"),
+            "audio": doc.get("audio") or "",
+            "voice_manifest": doc.get("voice_manifest") or "",
+            "voice_failed_shots": list(
+                (doc.get("voice_profile") or {}).get("failed_shots") or []),
+            "object_key": doc.get("object_key") or "",
             "mp4_url": doc.get("mp4_url") or "",
             "created_at": doc.get("created_at"),
         })

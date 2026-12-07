@@ -367,7 +367,8 @@ async def part5_spawn_child_toolset(tmp: Path) -> None:
     check(spawn is not None, "主注册表里有 spawn_subagent")
     if spawn is None:
         return
-    child = spawn._runner._build_child_registry()
+    spawn_physical = getattr(spawn, "_gateway_inner_tool", spawn)
+    child = spawn_physical._runner._build_child_registry()
     names = set(child.tool_names)
     check({"read_file", "write_file", "edit_file", "grep"} <= names,
           f"子 Agent 真拿得到文件工具（实得 {sorted(names)}）")

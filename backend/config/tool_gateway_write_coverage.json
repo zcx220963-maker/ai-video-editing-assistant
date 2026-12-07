@@ -1,0 +1,941 @@
+{
+  "schema_version": 1,
+  "report_version": "b2-2026-12-05",
+  "inventory_path": "backend/config/tool_inventory.json",
+  "selected": [
+    "claim_task",
+    "complete_task",
+    "create_cron_job",
+    "delete_cron_job",
+    "edit_file",
+    "export_film_project",
+    "fetch_media",
+    "make_short_video",
+    "plan_editing_team",
+    "read_inbox",
+    "rerun_from",
+    "reshoot_shot",
+    "run",
+    "send_message",
+    "set_film_bgm",
+    "spawn_subagent",
+    "start_subagent",
+    "update_memory",
+    "voice_short_film",
+    "write_file"
+  ],
+  "selected_count": 20,
+  "write_selected": [
+    "claim_task",
+    "complete_task",
+    "create_cron_job",
+    "delete_cron_job",
+    "edit_file",
+    "export_film_project",
+    "fetch_media",
+    "make_short_video",
+    "plan_editing_team",
+    "read_inbox",
+    "rerun_from",
+    "reshoot_shot",
+    "run",
+    "send_message",
+    "set_film_bgm",
+    "spawn_subagent",
+    "start_subagent",
+    "update_memory",
+    "voice_short_film",
+    "write_file"
+  ],
+  "read_only_selected": [],
+  "mapped_names": [
+    "claim_task",
+    "complete_task",
+    "create_cron_job",
+    "delete_cron_job",
+    "edit_file",
+    "export_film_project",
+    "fetch_media",
+    "make_short_video",
+    "plan_editing_team",
+    "read_inbox",
+    "rerun_from",
+    "reshoot_shot",
+    "run",
+    "send_message",
+    "set_film_bgm",
+    "spawn_subagent",
+    "start_subagent",
+    "update_memory",
+    "voice_short_film",
+    "write_file"
+  ],
+  "mapped_count": 20,
+  "fully_migrated": [
+    "claim_task",
+    "complete_task",
+    "create_cron_job",
+    "delete_cron_job",
+    "edit_file",
+    "export_film_project",
+    "fetch_media",
+    "make_short_video",
+    "plan_editing_team",
+    "read_inbox",
+    "rerun_from",
+    "reshoot_shot",
+    "run",
+    "send_message",
+    "set_film_bgm",
+    "spawn_subagent",
+    "start_subagent",
+    "update_memory",
+    "voice_short_film",
+    "write_file"
+  ],
+  "fully_migrated_count": 20,
+  "inventory_total": 68,
+  "mapped_total": 37,
+  "unmapped_total": 31,
+  "fully_migrated_total": 20,
+  "mapped_not_fully_migrated_total": 2,
+  "missing_gateway_wrappers": [],
+  "entries": [
+    {
+      "canonical_name": "claim_task",
+      "source_type": "system",
+      "read_only": false,
+      "capability_ids": [
+        "team.tasks.claim"
+      ],
+      "capability_id": "team.tasks.claim",
+      "gateway_tool": true,
+      "side_effect": "write",
+      "approval": "required",
+      "requires_approval": true,
+      "use_when": [
+        "当前 Agent 要开始执行一个待认领任务"
+      ],
+      "avoid_when": [
+        "只需要查看任务板"
+      ],
+      "preconditions": [],
+      "outputs": [
+        "task",
+        "result"
+      ],
+      "artifact_contract": {
+        "kind": "result",
+        "required_fields": []
+      },
+      "surface": "system",
+      "policy": {
+        "scope": "global",
+        "route_bound": false,
+        "side_effect": "write"
+      },
+      "optional": true,
+      "binding_kind": "native",
+      "binding_tool": "claim_task",
+      "binding_priority": 100,
+      "input_schema_digest": "f5dc03b2e125cde1be49dca8e1aae6fc81f84544935ea2b4f257c9ed0a20a751",
+      "runtime_schema_digest": "f5dc03b2e125cde1be49dca8e1aae6fc81f84544935ea2b4f257c9ed0a20a751"
+    },
+    {
+      "canonical_name": "complete_task",
+      "source_type": "system",
+      "read_only": false,
+      "capability_ids": [
+        "team.tasks.complete"
+      ],
+      "capability_id": "team.tasks.complete",
+      "gateway_tool": true,
+      "side_effect": "write",
+      "approval": "required",
+      "requires_approval": true,
+      "use_when": [
+        "任务产出已经交付"
+      ],
+      "avoid_when": [
+        "任务还没有完成"
+      ],
+      "preconditions": [],
+      "outputs": [
+        "task",
+        "result"
+      ],
+      "artifact_contract": {
+        "kind": "result",
+        "required_fields": []
+      },
+      "surface": "system",
+      "policy": {
+        "scope": "global",
+        "route_bound": false,
+        "side_effect": "write"
+      },
+      "optional": true,
+      "binding_kind": "native",
+      "binding_tool": "complete_task",
+      "binding_priority": 100,
+      "input_schema_digest": "d9bef632c4d5b59e84737a6bc33c48491e674248aa75aa336b5a1fad28003368",
+      "runtime_schema_digest": "d9bef632c4d5b59e84737a6bc33c48491e674248aa75aa336b5a1fad28003368"
+    },
+    {
+      "canonical_name": "create_cron_job",
+      "source_type": "system",
+      "read_only": false,
+      "capability_ids": [
+        "cron.create"
+      ],
+      "capability_id": "cron.create",
+      "gateway_tool": true,
+      "side_effect": "write",
+      "approval": "required",
+      "requires_approval": true,
+      "use_when": [
+        "用户明确要求未来定时执行"
+      ],
+      "avoid_when": [
+        "只是一次性任务"
+      ],
+      "preconditions": [],
+      "outputs": [
+        "job",
+        "result"
+      ],
+      "artifact_contract": {
+        "kind": "result",
+        "required_fields": []
+      },
+      "surface": "system",
+      "policy": {
+        "scope": "global",
+        "route_bound": false,
+        "side_effect": "write"
+      },
+      "optional": true,
+      "binding_kind": "native",
+      "binding_tool": "create_cron_job",
+      "binding_priority": 100,
+      "input_schema_digest": "1e0375bded685392cd956c9709b8124847ec31c84dbdb23e87aae18d4fab3146",
+      "runtime_schema_digest": "1e0375bded685392cd956c9709b8124847ec31c84dbdb23e87aae18d4fab3146"
+    },
+    {
+      "canonical_name": "delete_cron_job",
+      "source_type": "system",
+      "read_only": false,
+      "capability_ids": [
+        "cron.delete"
+      ],
+      "capability_id": "cron.delete",
+      "gateway_tool": true,
+      "side_effect": "write",
+      "approval": "required",
+      "requires_approval": true,
+      "use_when": [
+        "用户明确要求取消定时任务"
+      ],
+      "avoid_when": [
+        "只需要查看任务列表"
+      ],
+      "preconditions": [],
+      "outputs": [
+        "deleted",
+        "result"
+      ],
+      "artifact_contract": {
+        "kind": "result",
+        "required_fields": []
+      },
+      "surface": "system",
+      "policy": {
+        "scope": "global",
+        "route_bound": false,
+        "side_effect": "write"
+      },
+      "optional": true,
+      "binding_kind": "native",
+      "binding_tool": "delete_cron_job",
+      "binding_priority": 100,
+      "input_schema_digest": "e19b3ad08f099379bdbd2bebfb0b938eb2161607ef088f5476788eb251ff45f7",
+      "runtime_schema_digest": "e19b3ad08f099379bdbd2bebfb0b938eb2161607ef088f5476788eb251ff45f7"
+    },
+    {
+      "canonical_name": "edit_file",
+      "source_type": "native",
+      "read_only": false,
+      "capability_ids": [
+        "file.edit"
+      ],
+      "capability_id": "file.edit",
+      "gateway_tool": true,
+      "side_effect": "write",
+      "approval": "required",
+      "requires_approval": true,
+      "use_when": [
+        "已有文件只需修改局部文本"
+      ],
+      "avoid_when": [
+        "需要重写整份文件"
+      ],
+      "preconditions": [],
+      "outputs": [
+        "result"
+      ],
+      "artifact_contract": {
+        "kind": "result",
+        "required_fields": []
+      },
+      "surface": "system",
+      "policy": {
+        "scope": "global",
+        "route_bound": false,
+        "side_effect": "write"
+      },
+      "optional": true,
+      "binding_kind": "native",
+      "binding_tool": "edit_file",
+      "binding_priority": 100,
+      "input_schema_digest": "a7b71ad6de5b049e08b7b880ebe7236b6c359bf0494130da12758373c08310cc",
+      "runtime_schema_digest": "a7b71ad6de5b049e08b7b880ebe7236b6c359bf0494130da12758373c08310cc"
+    },
+    {
+      "canonical_name": "export_film_project",
+      "source_type": "native",
+      "read_only": false,
+      "capability_ids": [
+        "film.export"
+      ],
+      "capability_id": "film.export",
+      "gateway_tool": true,
+      "side_effect": "write",
+      "approval": "required",
+      "requires_approval": true,
+      "use_when": [
+        "用户要求导出工程、源码或可编辑项目"
+      ],
+      "avoid_when": [
+        "用户只是要成片视频"
+      ],
+      "preconditions": [
+        "film.exists"
+      ],
+      "outputs": [
+        "film_id",
+        "zip_url",
+        "size_kb",
+        "files"
+      ],
+      "artifact_contract": {
+        "kind": "result",
+        "required_fields": []
+      },
+      "surface": "stage",
+      "policy": {
+        "scope": "capability_stage",
+        "route_bound": true,
+        "side_effect": "write"
+      },
+      "optional": false,
+      "binding_kind": "native",
+      "binding_tool": "export_film_project",
+      "binding_priority": 100,
+      "input_schema_digest": "ef4b0af23b627f749bc4d78a858765af6cbf7c718cdd30eb26ec6a43a7c2820d",
+      "runtime_schema_digest": "ef4b0af23b627f749bc4d78a858765af6cbf7c718cdd30eb26ec6a43a7c2820d"
+    },
+    {
+      "canonical_name": "fetch_media",
+      "source_type": "native",
+      "read_only": false,
+      "capability_ids": [
+        "media.fetch"
+      ],
+      "capability_id": "media.fetch",
+      "gateway_tool": true,
+      "side_effect": "write",
+      "approval": "required",
+      "requires_approval": true,
+      "use_when": [
+        "需要把外部视频或音频纳入当前素材库"
+      ],
+      "avoid_when": [
+        "只需要读取网页文本"
+      ],
+      "preconditions": [],
+      "outputs": [
+        "material",
+        "object_key",
+        "media_url"
+      ],
+      "artifact_contract": {
+        "kind": "result",
+        "required_fields": []
+      },
+      "surface": "system",
+      "policy": {
+        "scope": "global",
+        "route_bound": false,
+        "side_effect": "write"
+      },
+      "optional": true,
+      "binding_kind": "native",
+      "binding_tool": "fetch_media",
+      "binding_priority": 100,
+      "input_schema_digest": "07cd7b0fb7498a4dbf4b7facd5e4245edf55891b261ccb5c9f7378b4b35a9164",
+      "runtime_schema_digest": "07cd7b0fb7498a4dbf4b7facd5e4245edf55891b261ccb5c9f7378b4b35a9164"
+    },
+    {
+      "canonical_name": "make_short_video",
+      "source_type": "native",
+      "read_only": false,
+      "capability_ids": [
+        "video.create"
+      ],
+      "capability_id": "video.create",
+      "gateway_tool": true,
+      "side_effect": "write",
+      "approval": "required",
+      "requires_approval": true,
+      "use_when": [
+        "零素材知识、原理或故事短片任务"
+      ],
+      "avoid_when": [
+        "只修改已有影片的一镜",
+        "只要 BGM 或配音"
+      ],
+      "preconditions": [],
+      "outputs": [
+        "film_id",
+        "video",
+        "media_url",
+        "title",
+        "style",
+        "shots",
+        "seconds",
+        "quality",
+        "audit",
+        "sources",
+        "numbers_without_source",
+        "duration_note",
+        "voice_failed_shots"
+      ],
+      "artifact_contract": {
+        "kind": "result",
+        "required_fields": []
+      },
+      "surface": "stage",
+      "policy": {
+        "scope": "capability_stage",
+        "route_bound": true,
+        "side_effect": "write"
+      },
+      "optional": false,
+      "binding_kind": "native",
+      "binding_tool": "make_short_video",
+      "binding_priority": 100,
+      "input_schema_digest": "bf929c040e05fa9aa050283fd20bf8bba0680bb4f897b3d0b27b8fe96140fef8",
+      "runtime_schema_digest": "bf929c040e05fa9aa050283fd20bf8bba0680bb4f897b3d0b27b8fe96140fef8"
+    },
+    {
+      "canonical_name": "plan_editing_team",
+      "source_type": "system",
+      "read_only": false,
+      "capability_ids": [
+        "team.plan"
+      ],
+      "capability_id": "team.plan",
+      "gateway_tool": true,
+      "side_effect": "write",
+      "approval": "required",
+      "requires_approval": true,
+      "use_when": [
+        "需要把剪辑流程拆成可认领任务"
+      ],
+      "avoid_when": [
+        "DAG 尚未接入"
+      ],
+      "preconditions": [],
+      "outputs": [
+        "created_tasks",
+        "board"
+      ],
+      "artifact_contract": {
+        "kind": "result",
+        "required_fields": []
+      },
+      "surface": "system",
+      "policy": {
+        "scope": "global",
+        "route_bound": false,
+        "side_effect": "write"
+      },
+      "optional": true,
+      "binding_kind": "native",
+      "binding_tool": "plan_editing_team",
+      "binding_priority": 100,
+      "input_schema_digest": "c8a1ac469a826ea3547ac220c7bbfdcd6b58080d4ec596ff2a0149c5ccb9b699",
+      "runtime_schema_digest": "c8a1ac469a826ea3547ac220c7bbfdcd6b58080d4ec596ff2a0149c5ccb9b699"
+    },
+    {
+      "canonical_name": "read_inbox",
+      "source_type": "system",
+      "read_only": false,
+      "capability_ids": [
+        "team.inbox.read"
+      ],
+      "capability_id": "team.inbox.read",
+      "gateway_tool": true,
+      "side_effect": "write",
+      "approval": "required",
+      "requires_approval": true,
+      "use_when": [
+        "需要处理发给当前 Agent 的消息"
+      ],
+      "avoid_when": [
+        "只需要查看任务板"
+      ],
+      "preconditions": [],
+      "outputs": [
+        "messages",
+        "result"
+      ],
+      "artifact_contract": {
+        "kind": "result",
+        "required_fields": []
+      },
+      "surface": "system",
+      "policy": {
+        "scope": "global",
+        "route_bound": false,
+        "side_effect": "write"
+      },
+      "optional": true,
+      "binding_kind": "native",
+      "binding_tool": "read_inbox",
+      "binding_priority": 100,
+      "input_schema_digest": "c8a1ac469a826ea3547ac220c7bbfdcd6b58080d4ec596ff2a0149c5ccb9b699",
+      "runtime_schema_digest": "c8a1ac469a826ea3547ac220c7bbfdcd6b58080d4ec596ff2a0149c5ccb9b699"
+    },
+    {
+      "canonical_name": "rerun_from",
+      "source_type": "native",
+      "read_only": false,
+      "capability_ids": [
+        "run.rerun"
+      ],
+      "capability_id": "run.rerun",
+      "gateway_tool": true,
+      "side_effect": "write",
+      "approval": "required",
+      "requires_approval": true,
+      "use_when": [
+        "需要复用上游产物重跑后续节点"
+      ],
+      "avoid_when": [
+        "只需修改当前输出文件"
+      ],
+      "preconditions": [],
+      "outputs": [
+        "result"
+      ],
+      "artifact_contract": {
+        "kind": "result",
+        "required_fields": []
+      },
+      "surface": "system",
+      "policy": {
+        "scope": "global",
+        "route_bound": false,
+        "side_effect": "write"
+      },
+      "optional": true,
+      "binding_kind": "native",
+      "binding_tool": "rerun_from",
+      "binding_priority": 100,
+      "input_schema_digest": "2d245bdfb54f74535cd895ffe4011759abf2f9a82305d3ffb1ce77b1a078940e",
+      "runtime_schema_digest": "2d245bdfb54f74535cd895ffe4011759abf2f9a82305d3ffb1ce77b1a078940e"
+    },
+    {
+      "canonical_name": "reshoot_shot",
+      "source_type": "native",
+      "read_only": false,
+      "capability_ids": [
+        "film.reshoot"
+      ],
+      "capability_id": "film.reshoot",
+      "gateway_tool": true,
+      "side_effect": "write",
+      "approval": "required",
+      "requires_approval": true,
+      "use_when": [
+        "用户要求修改某一镜的画面或字幕"
+      ],
+      "avoid_when": [
+        "用户要求整片重做",
+        "没有确认 film_id"
+      ],
+      "preconditions": [
+        "film.exists"
+      ],
+      "outputs": [
+        "film_id",
+        "shot",
+        "stills",
+        "verdict",
+        "content",
+        "vivid"
+      ],
+      "artifact_contract": {
+        "kind": "result",
+        "required_fields": []
+      },
+      "surface": "stage",
+      "policy": {
+        "scope": "capability_stage",
+        "route_bound": true,
+        "side_effect": "write"
+      },
+      "optional": false,
+      "binding_kind": "native",
+      "binding_tool": "reshoot_shot",
+      "binding_priority": 100,
+      "input_schema_digest": "4173077e33d6b7474b4bd6b6434071a29e7b575257da4daa2390238ed8917f19",
+      "runtime_schema_digest": "4173077e33d6b7474b4bd6b6434071a29e7b575257da4daa2390238ed8917f19"
+    },
+    {
+      "canonical_name": "run",
+      "source_type": "native",
+      "read_only": false,
+      "capability_ids": [
+        "run.execute"
+      ],
+      "capability_id": "run.execute",
+      "gateway_tool": true,
+      "side_effect": "write",
+      "approval": "required",
+      "requires_approval": true,
+      "use_when": [
+        "需要运行技能包或本地脚本"
+      ],
+      "avoid_when": [
+        "只读检查已足够"
+      ],
+      "preconditions": [],
+      "outputs": [
+        "result",
+        "stdout",
+        "stderr",
+        "returncode"
+      ],
+      "artifact_contract": {
+        "kind": "result",
+        "required_fields": []
+      },
+      "surface": "system",
+      "policy": {
+        "scope": "global",
+        "route_bound": false,
+        "side_effect": "write"
+      },
+      "optional": true,
+      "binding_kind": "native",
+      "binding_tool": "run",
+      "binding_priority": 100,
+      "input_schema_digest": "afa23a79645fc0ac5b121f1a8d402482f4a56f017d34edc823ae5505bd2f89de",
+      "runtime_schema_digest": "afa23a79645fc0ac5b121f1a8d402482f4a56f017d34edc823ae5505bd2f89de"
+    },
+    {
+      "canonical_name": "send_message",
+      "source_type": "system",
+      "read_only": false,
+      "capability_ids": [
+        "team.message.send"
+      ],
+      "capability_id": "team.message.send",
+      "gateway_tool": true,
+      "side_effect": "write",
+      "approval": "required",
+      "requires_approval": true,
+      "use_when": [
+        "需要唤醒或通知另一个 Agent"
+      ],
+      "avoid_when": [
+        "只需当前 Agent 本地记录"
+      ],
+      "preconditions": [],
+      "outputs": [
+        "message",
+        "result"
+      ],
+      "artifact_contract": {
+        "kind": "result",
+        "required_fields": []
+      },
+      "surface": "system",
+      "policy": {
+        "scope": "global",
+        "route_bound": false,
+        "side_effect": "write"
+      },
+      "optional": true,
+      "binding_kind": "native",
+      "binding_tool": "send_message",
+      "binding_priority": 100,
+      "input_schema_digest": "78b8cdeff284a5116aed3cc468dd5dc2ca0c0c719f70ee04530f0a47598416fc",
+      "runtime_schema_digest": "78b8cdeff284a5116aed3cc468dd5dc2ca0c0c719f70ee04530f0a47598416fc"
+    },
+    {
+      "canonical_name": "set_film_bgm",
+      "source_type": "native",
+      "read_only": false,
+      "capability_ids": [
+        "film.replace_bgm"
+      ],
+      "capability_id": "film.replace_bgm",
+      "gateway_tool": true,
+      "side_effect": "write",
+      "approval": "required",
+      "requires_approval": true,
+      "use_when": [
+        "用户指定已有音频或曲名替换 BGM",
+        "画面和旁白需要保留"
+      ],
+      "avoid_when": [
+        "用户要求生成新的音乐或音效",
+        "没有可用音频素材"
+      ],
+      "preconditions": [
+        "film.exists",
+        "film.has_object_key",
+        "material.is_audio"
+      ],
+      "outputs": [
+        "video_object_key",
+        "bgm_metadata",
+        "media_url"
+      ],
+      "artifact_contract": {
+        "kind": "structured",
+        "required_fields": [
+          "video_object_key",
+          "bgm_metadata"
+        ]
+      },
+      "surface": "stage",
+      "policy": {
+        "scope": "capability_stage",
+        "route_bound": true,
+        "side_effect": "write"
+      },
+      "optional": false,
+      "binding_kind": "native",
+      "binding_tool": "set_film_bgm",
+      "binding_priority": 100,
+      "input_schema_digest": "5a1f558b46096541424a7c901bb82fc59bfee30934cd865ef70d45c2a530ae07",
+      "runtime_schema_digest": "5a1f558b46096541424a7c901bb82fc59bfee30934cd865ef70d45c2a530ae07"
+    },
+    {
+      "canonical_name": "spawn_subagent",
+      "source_type": "system",
+      "read_only": false,
+      "capability_ids": [
+        "team.subagent.spawn"
+      ],
+      "capability_id": "team.subagent.spawn",
+      "gateway_tool": true,
+      "side_effect": "write",
+      "approval": "required",
+      "requires_approval": true,
+      "use_when": [
+        "需要并行处理一个独立子任务"
+      ],
+      "avoid_when": [
+        "当前工具面已足够完成"
+      ],
+      "preconditions": [],
+      "outputs": [
+        "task_id",
+        "result"
+      ],
+      "artifact_contract": {
+        "kind": "result",
+        "required_fields": []
+      },
+      "surface": "system",
+      "policy": {
+        "scope": "global",
+        "route_bound": false,
+        "side_effect": "write"
+      },
+      "optional": true,
+      "binding_kind": "native",
+      "binding_tool": "spawn_subagent",
+      "binding_priority": 100,
+      "input_schema_digest": "6668bf118c3809564858ffddfa36819c67b0e8333fb61ba011c8896d66936a40",
+      "runtime_schema_digest": "6668bf118c3809564858ffddfa36819c67b0e8333fb61ba011c8896d66936a40"
+    },
+    {
+      "canonical_name": "start_subagent",
+      "source_type": "system",
+      "read_only": false,
+      "capability_ids": [
+        "team.subagent.start"
+      ],
+      "capability_id": "team.subagent.start",
+      "gateway_tool": true,
+      "side_effect": "write",
+      "approval": "required",
+      "requires_approval": true,
+      "use_when": [
+        "需要后台常驻协作 Agent"
+      ],
+      "avoid_when": [
+        "一次性子任务已足够"
+      ],
+      "preconditions": [],
+      "outputs": [
+        "started",
+        "result"
+      ],
+      "artifact_contract": {
+        "kind": "result",
+        "required_fields": []
+      },
+      "surface": "system",
+      "policy": {
+        "scope": "global",
+        "route_bound": false,
+        "side_effect": "write"
+      },
+      "optional": true,
+      "binding_kind": "native",
+      "binding_tool": "start_subagent",
+      "binding_priority": 100,
+      "input_schema_digest": "956aba4c70a8e3099286806827beda9f5658f3417a7bd770dc31a4a483894247",
+      "runtime_schema_digest": "956aba4c70a8e3099286806827beda9f5658f3417a7bd770dc31a4a483894247"
+    },
+    {
+      "canonical_name": "update_memory",
+      "source_type": "system",
+      "read_only": false,
+      "capability_ids": [
+        "memory.update"
+      ],
+      "capability_id": "memory.update",
+      "gateway_tool": true,
+      "side_effect": "write",
+      "approval": "required",
+      "requires_approval": true,
+      "use_when": [
+        "出现应跨会话保留的稳定偏好或事实"
+      ],
+      "avoid_when": [
+        "只是当前轮临时信息"
+      ],
+      "preconditions": [],
+      "outputs": [
+        "result"
+      ],
+      "artifact_contract": {
+        "kind": "result",
+        "required_fields": []
+      },
+      "surface": "system",
+      "policy": {
+        "scope": "global",
+        "route_bound": false,
+        "side_effect": "write"
+      },
+      "optional": true,
+      "binding_kind": "native",
+      "binding_tool": "update_memory",
+      "binding_priority": 100,
+      "input_schema_digest": "d32a9508e3411c8101d3ca0b5059ad0deb2763c76db99080ce6d90fedd2a68e7",
+      "runtime_schema_digest": "d32a9508e3411c8101d3ca0b5059ad0deb2763c76db99080ce6d90fedd2a68e7"
+    },
+    {
+      "canonical_name": "voice_short_film",
+      "source_type": "native",
+      "read_only": false,
+      "capability_ids": [
+        "film.voiceover"
+      ],
+      "capability_id": "film.voiceover",
+      "gateway_tool": true,
+      "side_effect": "write",
+      "approval": "required",
+      "requires_approval": true,
+      "use_when": [
+        "用户要求配音、旁白或朗读字幕"
+      ],
+      "avoid_when": [
+        "用户只要 BGM 且不要人声"
+      ],
+      "preconditions": [
+        "film.exists",
+        "film.subtitles_verified"
+      ],
+      "outputs": [
+        "video_object_key",
+        "voice_profile",
+        "media_url"
+      ],
+      "artifact_contract": {
+        "kind": "result",
+        "required_fields": []
+      },
+      "surface": "stage",
+      "policy": {
+        "scope": "capability_stage",
+        "route_bound": true,
+        "side_effect": "write"
+      },
+      "optional": false,
+      "binding_kind": "native",
+      "binding_tool": "voice_short_film",
+      "binding_priority": 100,
+      "input_schema_digest": "6d1fa7a706d8fb3010e0081579bb3d1cf92eae9f4e3565cb4e1363f6413681a6",
+      "runtime_schema_digest": "6d1fa7a706d8fb3010e0081579bb3d1cf92eae9f4e3565cb4e1363f6413681a6"
+    },
+    {
+      "canonical_name": "write_file",
+      "source_type": "native",
+      "read_only": false,
+      "capability_ids": [
+        "file.write"
+      ],
+      "capability_id": "file.write",
+      "gateway_tool": true,
+      "side_effect": "write",
+      "approval": "required",
+      "requires_approval": true,
+      "use_when": [
+        "需要创建或完整覆盖工作区文件"
+      ],
+      "avoid_when": [
+        "只修改已有文件的一小段"
+      ],
+      "preconditions": [],
+      "outputs": [
+        "result"
+      ],
+      "artifact_contract": {
+        "kind": "result",
+        "required_fields": []
+      },
+      "surface": "system",
+      "policy": {
+        "scope": "global",
+        "route_bound": false,
+        "side_effect": "write"
+      },
+      "optional": true,
+      "binding_kind": "native",
+      "binding_tool": "write_file",
+      "binding_priority": 100,
+      "input_schema_digest": "49749dabfcb8d16896b1576402913bf2eb1e45b4cbaedbd63525ddf2655649f8",
+      "runtime_schema_digest": "49749dabfcb8d16896b1576402913bf2eb1e45b4cbaedbd63525ddf2655649f8"
+    }
+  ]
+}

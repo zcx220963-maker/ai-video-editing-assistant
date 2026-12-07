@@ -59,6 +59,7 @@ from agent_framework.ask_gate import refresh_prompt_texts as refresh_ask_gate_te
 from agent_framework.ask_user import AskUserTool
 from agent_framework.consumer import CHAT_TOPIC
 from agent_framework.identity import session_key
+from agent_framework.intent_router import LLMIntentClassifier
 from agent_framework.heartbeat import Heartbeat
 from agent_framework.hooks import (
     ApprovalHook,
@@ -70,6 +71,7 @@ from agent_framework.hooks import (
     QuotaHook,
     ToolTraceHook,
     UsageHook,
+    VideoProgressHook,
 )
 from agent_framework.llm import LLMClient
 from agent_framework.llm_openai import get_default_llm
@@ -105,12 +107,21 @@ from agent_framework.tools.mcp import (
     register_mcp_tools,
 )
 from agent_framework.editing_contract import ContractSlot, load_contract
+from agent_framework.graph_memory import (
+    GraphitiContextSource,
+    GraphMemoryRecorderHook,
+    GraphMemoryService,
+    RecallGraphMemoryTool,
+)
 from agent_framework.plan import PlanCardHook, PlanGate, PlanReconcileHook
 from agent_framework.catalog import get_catalog
 from agent_framework.media_fetch import FetchPolicy
 from agent_framework import uploads
 from agent_framework.tools.fetch_media import register_fetch_media_tools
-from agent_framework.tools.short_video import register_short_video_tools
+from agent_framework.tools.short_video import (
+    RenderShortFilmTool,
+    register_short_video_tools,
+)
 from agent_framework.tools.runs import register_run_tools
 from agent_framework.tools.web import register_web_tools
 from agent_framework.video_editing import (
@@ -125,6 +136,9 @@ BACKEND_ROOT = Path(__file__).resolve().parent
 REPO_ROOT = BACKEND_ROOT.parent
 DEFAULT_MCP_CONFIG = BACKEND_ROOT / "mcp.json"
 DEFAULT_STORYLINE_CONFIG = BACKEND_ROOT / "examples" / "storyline" / "config.toml"
+SYSTEM_GATEWAY_AUDIT_PATH = (
+    BACKEND_ROOT / ".runtime" / "gateway" / "system-audit.jsonl"
+)
 # 滚动历史的分级压缩预算（T15c/Q29）。为什么是 64 K：
 #   ①2^16 是个二进制整口——预算表、日志与 `--max-context-tokens` 三处对齐时不会冒出
 #     65535/65537 这种噪声，改动也一眼看得出是「抬/降了一档」而不是「改了个数」。
@@ -255,6 +269,7 @@ class Runtime:
     plan_gate: PlanGate | None = None
     mcp_clients: list[MCPClient] = field(default_factory=list)
     mcp_manager: Any | None = None
+    graph_memory: GraphMemoryService | None = None
     startup: Any = None   # async callable()：create_app 的 on_startup 同一实现，测试可直调
     shutdown: Any = None  # async callable()：create_app 的 on_shutdown
 
@@ -322,6 +337,7 @@ def build_runtime(
     approve_tools: str = "",                       # 逗号分隔：执行前需人工审批的工具名（HITL）
     quota_limit: int = 0,                          # 每用户配额上限（token 数），0 = 不限
     quota_window: int = 86400,                     # 配额统计窗口（秒），默认 24 小时
+    graph_memory: GraphMemoryService | None = None,  # Memory v2；None = 按环境变量构造
 ) -> Runtime:
     llm = llm or get_default_llm()
     instance_id = instance_id or _default_instance_id()
@@ -373,6 +389,11 @@ def build_runtime(
         storage = build_storage(storage_backend,
                                 **{k: v for k, v in inject.items() if v is not None},
                                 cache_max_gb=cache_max_gb)
+    # The browser cannot play memory:// URLs. In the in-memory dev backend,
+    # return a same-origin proxy URL that streams the bytes from this process.
+    if storage.backend == "memory":
+        storage.objects.presign_base = "/media/memory/"
+    graph_memory = graph_memory or GraphMemoryService.from_env(storage)
     use_team = team is not False
     use_skills = skills_dir is not False
 
@@ -392,7 +413,7 @@ def build_runtime(
     # 这是"没有实拍素材"时唯一的出片通道；有素材的口播剪辑仍走上面的 Storyline 节点。
     # 它与 `/studio` 共用同一份工程落盘（`open_storyline/simple/project.py`），
     # 所以对话里做的片子，网页里也能打开、也能改一镜。
-    register_short_video_tools(registry, storage=storage)
+    register_short_video_tools(registry, storage=storage, graph_memory=graph_memory)
     # rerun_from：从某节点回退并重跑（上游产物复用、产物作用域换新）
     register_run_tools(registry, editing_contract)
     # 画面风格：用户在对话里说一句（或贴参考视频/图片），直接改这个对话的风格包。
@@ -464,7 +485,12 @@ def build_runtime(
         memory_store = MemoryStore(storage)
         register_memory_tools(registry, memory_store)
         memory_source = MemoryContextSource(memory_store)
-        context_sources.append(memory_source)
+        if graph_memory is None or graph_memory.config.uses_legacy_memory:
+            context_sources.append(memory_source)
+    if graph_memory is not None and graph_memory.config.injects_context:
+        context_sources.append(GraphitiContextSource(graph_memory))
+        if graph_memory.writer is not None:
+            registry.register(RecallGraphMemoryTool(graph_memory))
 
     # ---- 计划门（块 B）：规划轮的唯一出口 + 执行帧的服务端校验 ----
     # 依赖全是引用（注册表与契约要到 _startup 才填齐），所以在这里构造就够了：
@@ -508,7 +534,9 @@ def build_runtime(
     # PlanCardHook 把候选计划回投成计划卡（并让当轮 assistant 行带住它，刷新能重放），
     # PlanReconcileHook 在事后算「批准的计划 vs 实际调用」的偏差（只观测不拦截），
     # 均不受 observability 开关限制；Logging/Metrics 才是纯观测。
-    hook_list: list = [OutboundStreamHook(mq), MediaCardHook(mq), ToolTraceHook(mq),
+    hook_list: list = [OutboundStreamHook(mq), MediaCardHook(mq, storage=storage),
+                       ToolTraceHook(mq),
+                       VideoProgressHook(mq),
                        PlanCardHook(mq, cp_mgr=checkpoint), PlanReconcileHook(mq), ApprovalHook(mq)]
     # 配额：用量落库 + 超限拦截。钩子**无条件挂上**——上限改成按身份热读（页面→env→启动参数），
     # 只在启动 limit>0 时才挂的话，页面把拦截打开这件事就永远落不了地。
@@ -525,6 +553,8 @@ def build_runtime(
                  if use_memory else None)
     if _mem_hook is not None:
         hooks.add(_mem_hook)
+    if graph_memory is not None and graph_memory.enabled:
+        hooks.add(GraphMemoryRecorderHook(graph_memory))
     agent = Agent(
         llm=llm,
         registry=registry,
@@ -537,6 +567,8 @@ def build_runtime(
         plan_gate=plan_gate,
         skill_loader=skill_loader,
         memory_store=memory_store,
+        graph_memory=graph_memory,
+        intent_classifier=LLMIntentClassifier(llm),
     )
 
     # ---- Agent Team：消息中心 / 任务板 / 常驻子 Agent 池 ----
@@ -580,6 +612,19 @@ def build_runtime(
         runner=_runner)
     register_cron_tools(registry, scheduler)
 
+    # B1/B2: team and cron tools are registered after Agent construction, so run
+    # both inventory-driven Gateway installations again at the final
+    # local-registry consistency point.
+    from agent_framework.tool_gateway_coverage import (
+        install_b1_readonly_gateway, install_b2_write_gateway,
+    )
+    agent.b1_gateway_install = install_b1_readonly_gateway(
+        registry, agent.capabilities,
+    )
+    agent.b2_gateway_install = install_b2_write_gateway(
+        registry, agent.capabilities,
+    )
+
     # 本地工具此刻已注册齐；远程节点要到 _startup 才进来，届时再补一次。
     sync_catalog(registry)
 
@@ -598,6 +643,8 @@ def build_runtime(
     async def _startup() -> None:
         # (0) 存储层校验：连不上就抛出让进程退出——绝不带病服务、不退回本地磁盘
         await storage.start()
+        if graph_memory is not None:
+            await graph_memory.start()
         if storage.backend == "memory":
             _warn("storage=memory 是测试替身，数据随进程消失；上线请用 --storage pg_minio")
         else:
@@ -632,6 +679,14 @@ def build_runtime(
             n = await team_obj.subagent_manager.reset_expired()
             if n:
                 _info(f"{n} 个租约过期的子 Agent 状态已从 working 归位 idle")
+
+        # (0d) 过期审批清扫：旧版本/另一台设备没把选项卡渲染出来时，
+        # awaiting_approval 不能跨重启永久占着会话。默认 30 分钟，0=关闭。
+        if checkpoint is not None:
+            stale_ttl = float(os.environ.get("APPROVAL_STALE_SEC", "1800") or 0)
+            stale = await checkpoint.sweep_stale_approvals(stale_ttl)
+            if stale:
+                _info(f"已取消 {stale} 条超过 {stale_ttl:g} 秒仍未处理的审批等待")
 
         # (a) 崩溃恢复：原子认领本实例可接手的未完成 run 再续跑（跨实例互斥）。
         #     领不到 = 已被别的实例持有且租约未过期，跳过即可，不再「谁都恢复全部」。
@@ -731,6 +786,31 @@ def build_runtime(
                         return False
                     editing_contract.fill(contract)
                     mcp_clients.append(client)
+                    from agent_framework.tool_gateway_mcp_coverage import (
+                        install_b3_mcp_gateway,
+                    )
+                    agent.b3_gateway_install = install_b3_mcp_gateway(
+                        registry,
+                        agent.capabilities,
+                        system_audit_path=SYSTEM_GATEWAY_AUDIT_PATH,
+                    )
+                    agent.b3_preview_gateway = (
+                        agent.b3_gateway_install["preview_gateway"]
+                    )
+                    agent.system_tool_gateway = (
+                        agent.b3_gateway_install["system_gateway"]
+                    )
+                    # The Storyline MCP render node intentionally returns a
+                    # queued job handle.  Route Skills Gate A expects one
+                    # logical Gateway result with final artifacts, so keep the
+                    # local synchronous renderer as the physical implementation
+                    # for render_short_film.  It uses the same project and
+                    # pipeline as make_short_video and returns film_id/video/
+                    # media_url in one result.
+                    registry.register(RenderShortFilmTool(
+                        storage=storage, graph_memory=graph_memory))
+                    _info("render_short_film 使用主服务同步执行器"
+                          "（MCP 只提供其余剪辑节点）")
                     _info(f"Storyline 已接入 {len(names)} 个剪辑节点"
                           f"（DAG 契约 {len(contract.nodes)} 节点，rerun_from 可用）")
                     return True
@@ -859,6 +939,12 @@ def build_runtime(
                     node_props=node_props,
                     tools=[registry.all_tools(),
                            [SubmitPlanTool(plan_gate), ConfirmPlanTool()]])
+                param_keys |= _cons.structured_non_tool_names(
+                    capabilities=agent.capabilities.all(),
+                    workflows=agent.workflows.all(),
+                    routes=agent.routes.all(),
+                    skill_names=skill_bodies,
+                )
             except Exception as exc:  # noqa: BLE001 - 取不到就按原样检查
                 _warn(f"一致性检查：字段名来源取不全（可能误报字段名为假工具）：{exc}")
                 param_keys = set()
@@ -882,6 +968,8 @@ def build_runtime(
     async def _shutdown() -> None:
         if team_obj is not None:
             await team_obj.shutdown()
+        if graph_memory is not None:
+            await graph_memory.close()
         await mcp_manager.close_all()
         for client in mcp_clients:
             try:
@@ -919,7 +1007,9 @@ def build_runtime(
         broadcast_channel=broadcast_channel,
         quota_limit=quota_limit,
         quota_window=quota_window,
+        graph_memory=graph_memory,
     )
+    app.state.graph_memory = graph_memory
     return Runtime(
         agent=agent,
         mq=mq,
@@ -934,6 +1024,7 @@ def build_runtime(
         plan_gate=plan_gate,
         mcp_clients=mcp_clients,
         mcp_manager=mcp_manager,
+        graph_memory=graph_memory,
         startup=_startup,
         shutdown=_shutdown,
     )

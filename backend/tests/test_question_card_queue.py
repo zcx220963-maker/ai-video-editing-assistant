@@ -75,9 +75,12 @@ def case_same_question_not_rebuilt() -> None:
 def case_restore_points() -> None:
     print("\n=== ③ 当前卡走完（提交/关闭）→ 队首还回来 ===")
     close = body("qClose")
-    check("questionCard.value = null" in close
-          and "restoreParkedCard()" in close,
-          "「稍后再说」关掉当前卡后把让位的还回来")
+    cancel = body("qCancelApproval")
+    check("qCancelApproval()" in close,
+          "审批卡关闭走真实取消，不在前端留下看不见的 await_approval")
+    check("questionCard.value = null" in cancel
+          and "restoreParkedCard()" in cancel,
+          "取消等待成功后清空卡片并把让位卡还回来")
 
     for name, marker in (("decideApproval", "questionCard.value.approval === card"),
                          ("confirmPlan", "questionCard.value.card === card")):
@@ -92,6 +95,19 @@ def case_restore_points() -> None:
     check("if (questionCard.value) return;" in restore
           and "parkedCards.value.shift()" in restore,
           "restoreParkedCard：还开着别的题就等它，不抢屏幕")
+
+
+def case_approval_cannot_disappear() -> None:
+    print("\n=== ③b 等待审批不能因“已弹过”而永久消失 ===")
+    active = body("checkActiveRun")
+    check("seen.has(" not in active and "askedCards" not in active,
+          "重连补弹不再被跨重连 seen 集合挡住")
+    bubble = body("approvalBubble")
+    check("m.card.run_id === card.run_id" in bubble
+          and "askQuestionCard(src, existing.card.run_id, src.run_id)" in bubble,
+          "同 run 的 approval 复用原气泡，并把提问卡重新打开")
+    check("取消等待任务" in TEXT,
+          "审批卡提供明确的「取消等待任务」出口")
 
 
 def case_queue_is_per_conversation() -> None:
@@ -123,6 +139,7 @@ def main() -> int:
     case_park_on_displace()
     case_same_question_not_rebuilt()
     case_restore_points()
+    case_approval_cannot_disappear()
     case_queue_is_per_conversation()
     case_signature_uses_frame_run()
     print("\n" + ("全部通过" if not _fails else f"有 {_fails} 项未通过"), flush=True)

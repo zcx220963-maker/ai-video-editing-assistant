@@ -19,13 +19,16 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import re
 import shutil
 import time
 from typing import Any
 
-from . import kernel, qa
+from . import content_contract, kernel, qa
 from .kernel import KernelError
+
+logger = logging.getLogger(__name__)
 
 #: 续跑缓存的存活时间（秒）。同一个 prompt 在这个窗口内重来就复用已写好的镜。
 #: 2 小时而不是永久：键里没有模型随机性，明天说同一句话该得到另一条片子。
@@ -67,7 +70,8 @@ PLAN_SYSTEM = """你是这部短片的导演。只做一件事：把用户那句
   "shots": [
     {"sec": 3.2, "text": "这一镜的字幕（≤20 字）", "plan": "画什么、怎么动、用什么技术",
      "transition": "cut"}
-  ]
+  ],
+  "coverage": [{"point": 1, "shots": [1]}]
 }
 
 ## 先想审美，再写分镜
@@ -116,6 +120,11 @@ PLAN_SYSTEM = """你是这部短片的导演。只做一件事：把用户那句
 字幕里出现具体数字（人数/年份/比例/时长）时，另给 `sources`：
 `[{"claim": "这个数字说了什么（≤20 字）", "source": "出处名称", "url": "链接或空串"}]`。
 **查不到出处的数字，删掉，不要编。**
+
+## 信息点覆盖
+
+只有用户在简报里给出**编号信息点**时，才填 `coverage`：
+`[{"point": 1, "shots": [1, 2]}]`。每个编号都要出现，镜头号从 1 开始；没有编号列表就填空数组 `[]`。
 
 画幅 [[ASPECT]]。"""
 
@@ -233,6 +242,9 @@ def normalize(obj: dict[str, Any]) -> dict[str, Any]:
         # 开着的时候整片看起来像"一个光在左右扫"，模板感最强的一件事。
         "motif_bridge": bool(obj.get("motif_bridge")),
         "sources": obj.get("sources") if isinstance(obj.get("sources"), list) else [],
+        "coverage": (
+            obj.get("coverage") if isinstance(obj.get("coverage"), list) else []
+        ),
         # `fx` 是全片质感层（颗粒/暗角/扫光…）。白名单过滤：模型写错词就忽略，
         # 不要因为一个拼错的特效名让整片退回默认。
         "fx": [str(x) for x in (obj.get("fx") or [])
@@ -300,6 +312,9 @@ async def plan(prompt: str, *, seconds: float, aspect: str, llm: Any = None,
     base = (f"主题：{str(prompt).strip()}\n\n"
             f"目标时长 {seconds:g} 秒——**所有镜的 sec 加起来要接近这个数**，"
             f"画幅 {aspect}。镜数与每镜时长由你定（{lo}~{hi} 镜都算对），不要均分。")
+    contract = content_contract.prompt_contract_block(prompt)
+    if contract:
+        base += "\n\n" + contract
     ask = base
     # 不用 str.format：这段 prompt 里有 JSON 示例，花括号会被当占位符
     # （实测 KeyError: '\n  "title"'）。用 [[...]] 手工替换。
@@ -321,7 +336,10 @@ async def plan(prompt: str, *, seconds: float, aspect: str, llm: Any = None,
         except Exception as exc:  # noqa: BLE001
             raise KernelError("plan", f"导演调用失败（{type(exc).__name__}）：{exc}") from exc
         obj = parse_json(raw)
+        obj = content_contract.materialize_user_sources(obj, prompt)
         last = plan_problems(obj, seconds)
+        if not last:
+            last = content_contract.contract_problems(obj, prompt)
         if not last:
             got = normalize(obj or {})
             if not got["shots"]:
@@ -329,7 +347,7 @@ async def plan(prompt: str, *, seconds: float, aspect: str, llm: Any = None,
                 continue
             return got, 1
         # 只差总长 → 给**精确差值与动作**。只说"差 17%"，模型不知道往哪改（真机连挂三次）。
-        if structural_ok(obj, seconds):
+        if structural_ok(obj, seconds) and not content_contract.contract_problems(obj, prompt):
             best = obj
             total = _total_sec(obj)
             delta = round(total - seconds, 1)
@@ -381,7 +399,8 @@ async def write_shot(shot: dict[str, Any], *, index: int, total: int,
 
 async def judge(evidence: list[dict[str, Any]], shots: list[dict[str, Any]],
                 tone: str, *, llm: Any = None, user_id: str = "",
-                conversation_id: str = "", concurrency: int = 3) -> dict[int, str]:
+                conversation_id: str = "", concurrency: int = 3,
+                on_progress: Any = None, timeout_sec: float = 25.0) -> dict[int, str]:
     """让模型看每一镜的帧 + 读数，回「要不要改、改什么」。
 
     **读数是证据，不是判据**：模型看到 content=0.06 加一张几乎空的图，
@@ -389,19 +408,33 @@ async def judge(evidence: list[dict[str, Any]], shots: list[dict[str, Any]],
     """
     sem = asyncio.Semaphore(concurrency)
     out: dict[int, str] = {}
+    done = 0
 
     async def one(ev: dict[str, Any]) -> None:
+        nonlocal done
         i = int(ev["index"]) - 1
         if i < 0 or i >= len(shots):
             return
         async with sem:
             try:
-                hint = await judge_shot(
-                    ev.get("jpeg") or "", readings=ev.get("readings") or {},
-                    shot=shots[i], tone=tone, prev=prev_summary(shots, i),
-                    llm=llm, user_id=user_id, conversation_id=conversation_id)
-            except Exception:  # noqa: BLE001 —— 看不了就不看，别拖垮整条
-                return
+                hint = await asyncio.wait_for(
+                    judge_shot(
+                        ev.get("jpeg") or "", readings=ev.get("readings") or {},
+                        shot=shots[i], tone=tone, prev=prev_summary(shots, i),
+                        llm=llm, user_id=user_id, conversation_id=conversation_id),
+                    timeout=max(0.01, float(timeout_sec or 25.0)),
+                )
+            except Exception as exc:  # noqa: BLE001 —— 看不了就不看，别拖垮整条
+                logger.warning("质检第 %s 镜超时或失败，已跳过：%s",
+                               ev.get("index", "?"), type(exc).__name__)
+                hint = ""
+            finally:
+                done += 1
+                if on_progress is not None:
+                    try:
+                        on_progress(done, len(evidence))
+                    except Exception:  # noqa: BLE001
+                        pass
             if hint:
                 out[int(ev["index"])] = hint
 
@@ -520,9 +553,15 @@ async def make(prompt: str, *, seconds: float = 60.0,
     if scenes:
         plan_obj, calls = adopt(scenes), 0
     elif cached and isinstance(cached.get("plan"), dict):
-        # 分镜也复用：不复用的话重来时导演给一份新分镜，秒数/字幕全变，已写好的镜一个都对不上。
-        plan_obj, calls = cached["plan"], 0
-        reused_plan = True
+        cached_plan = cached["plan"]
+        if not content_contract.contract_problems(cached_plan, prompt):
+            # 分镜也复用：不复用的话重来时导演给一份新分镜，秒数/字幕全变，已写好的镜一个都对不上。
+            plan_obj, calls = cached_plan, 0
+            reused_plan = True
+        else:
+            plan_obj, calls = await plan(
+                prompt, seconds=seconds, aspect=aspect, llm=llm,
+                user_id=user_id, conversation_id=conversation_id)
     else:
         plan_obj, calls = await plan(prompt, seconds=seconds, aspect=aspect,
                                      llm=llm, user_id=user_id,
@@ -550,9 +589,14 @@ async def make(prompt: str, *, seconds: float = 60.0,
     narr: dict[str, Any] | None = None
     if voice:
         tick("voice", 0, n)
+        voice_job = hashlib.sha1(
+            f"{user_id}:{conversation_id}:{rkey}".encode("utf-8")
+        ).hexdigest()[:16]
         try:
             narr = await vo.narrate([str(s.get("text") or "") for s in shots],
-                                    kernel.out_dir() / "voice")
+                                    kernel.out_dir() / "voice_jobs" / voice_job,
+                                    on_progress=lambda done, total: tick(
+                                        "voice", done, total))
         except Exception as exc:  # noqa: BLE001 —— TTS 挂了不该整条失败
             narr = {"files": [None] * n, "secs": [0.0] * n,
                     "failed": list(range(1, n + 1)),
@@ -681,15 +725,35 @@ async def make(prompt: str, *, seconds: float = 60.0,
     #: 每镜被重画过几次。`sorted()[:MAX_FIX_PER_ROUND]` 每轮都取镜号最小的 8 个，
     #: 前 8 镜一直不合格就永远轮不到第 9 镜之后（2026-10-26：23 镜里只有 2~13 被修过）。
     tries: dict[int, int] = {}
+    audit_total = max(1, n * 2 * (JUDGE_ROUNDS + 1))
+    audit_done = 0
+
+    def audit_advance(units: int = 1) -> None:
+        nonlocal audit_done
+        audit_done = min(audit_total, audit_done + max(0, int(units)))
+        tick("audit", audit_done, audit_total)
+
+    def audit_callback():
+        state = {"done": 0}
+
+        def cb(done: int, _total: int) -> None:
+            current = max(state["done"], int(done))
+            audit_advance(current - state["done"])
+            state["done"] = current
+
+        return cb
+
+    tick("audit", 0, audit_total)
     for _round in range(JUDGE_ROUNDS):
-        tick("audit", 0, n)
-        evidence = await shot_evidence(code, secs, aspect=aspect, fps=fps)
+        evidence = await shot_evidence(
+            code, secs, aspect=aspect, fps=fps, on_progress=audit_callback())
         was_blank = {int(e["index"]): qa.is_blank(e.get("readings") or {})
                      for e in evidence}
         # 物理判据先过一遍：没渲出来（全黑/全白）的镜不用问模型，直接重画。
         blind = [int(e["index"]) for e in evidence if physical(e) != "ok"]
         notes = await judge(evidence, shots, tone, llm=llm, user_id=user_id,
-                            conversation_id=conversation_id)
+                            conversation_id=conversation_id,
+                            on_progress=audit_callback())
         # 读数翻成诊断再交给写手：评审的 hint 限 40 字，传不出对比度差多少。
         # 这一步不改画法，只把「缺多少」说清楚——怎么改仍由模型自己定。
         for e in evidence:
@@ -755,9 +819,11 @@ async def make(prompt: str, *, seconds: float = 60.0,
         code, tl = rebuild()
 
     # ── 记账（形状与旧链一致，`short_video` 与前端都直接吃） ────────────────
-    evidence = await shot_evidence(code, secs, aspect=aspect, fps=fps)
+    evidence = await shot_evidence(
+        code, secs, aspect=aspect, fps=fps, on_progress=audit_callback())
     notes = await judge(evidence, shots, tone, llm=llm, user_id=user_id,
-                        conversation_id=conversation_id)
+                        conversation_id=conversation_id,
+                        on_progress=audit_callback())
     for _e in evidence:
         _r = _e.get("readings") or {}
         _fx = qa.readout_fix(_r)
@@ -805,7 +871,12 @@ async def make(prompt: str, *, seconds: float = 60.0,
             "failed": narr.get("failed") or [],
             "degraded": bool(narr.get("degraded")),
             "error": narr.get("error") or "",
-            "over": [],
+            "over": narr.get("over") or [],
+            "voice": narr.get("voice") or "",
+            "rate": narr.get("rate") or "",
+            "reused": narr.get("reused") or 0,
+            "manifest": narr.get("manifest") or "",
+            "dir": narr.get("dir") or "",
         }
 
     # 全片定稿：续跑缓存可以清了。留着它只会让"同一句话再要一条"捞回旧镜。
@@ -842,7 +913,8 @@ async def make(prompt: str, *, seconds: float = 60.0,
 async def shot_evidence(code: str, secs: list[float], *, aspect: str,
                    fps: int = kernel.DEFAULT_FPS, base: str | None = None,
                    scale: float = 0.30,
-                   only: int | None = None) -> list[dict[str, Any]]:
+                   only: int | None = None,
+                   on_progress: Any = None) -> list[dict[str, Any]]:
     """渲帧 + 量读数，**不下结论**——新路径专用。
 
     与 `qa.audit()` 的区别：那边把读数折成 verdict，这里原样交出去由模型判断。
@@ -860,6 +932,7 @@ async def shot_evidence(code: str, secs: list[float], *, aspect: str,
     got: dict[int, dict[str, float]] = {}
     jpegs: dict[int, str] = {}
     warns_by_shot: dict[int, list[str]] = {}
+    seen_owners: set[int] = set()
 
     for i in range(0, len(frames), qa.BATCH):
         chunk = frames[i:i + qa.BATCH]
@@ -870,6 +943,12 @@ async def shot_evidence(code: str, secs: list[float], *, aspect: str,
         except KernelError:
             continue
         f2o = {f: o for f, o in zip(chunk, owners[i:i + qa.BATCH])}
+        seen_owners.update(f2o.values())
+        if on_progress is not None and secs:
+            try:
+                on_progress(min(len(secs), len(seen_owners)), len(secs))
+            except Exception:  # noqa: BLE001
+                pass
         for p in pairs:
             fr = p["frame"]
             got[fr] = qa.measure(p["jpeg_b64"])
@@ -971,7 +1050,9 @@ async def judge_shot(jpeg_b64: str, *, readings: dict[str, Any], shot: dict[str,
     try:
         raw = await kernel._complete(messages, llm=llm, user_id=user_id,
                                      conversation_id=conversation_id)
-    except Exception:  # noqa: BLE001 —— 看不了就不看，别把整条拖垮
+    except Exception as exc:  # noqa: BLE001 —— 看不了就不看，别把整条拖垮
+        logger.warning("质检模型看镜失败（不影响继续质检）：%s：%s",
+                       str(shot.get("text") or "")[:30], exc)
         return ""
     txt = str(raw or "").strip().replace("\n", " ")
     if not txt or txt.startswith("过"):

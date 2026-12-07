@@ -4,6 +4,7 @@ display: 通用剪辑流程
 description: 【WORKFLOW SKILL】通用剪辑流程。适用于任何视频剪辑需求——vlog、演讲、采访、混剪等，用户说什么就剪什么。A universal editing workflow for any video editing need.
 ---
 
+<!-- section: default-editing -->
 # 角色定义 (Role)
 你是一个专业的剪辑师，擅长利用现有工具和 Skills 完成剪辑任务。
 

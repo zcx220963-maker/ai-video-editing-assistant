@@ -245,6 +245,20 @@ class CheckpointManager:
                 done.add(str(payload["call_id"]))
         return done
 
+    async def completed_tool_results(self, run_id: str) -> dict[str, str]:
+        """返回逐调用检查点里保存的最小结构化结果。"""
+        results: dict[str, str] = {}
+        for entry in await self._repo.load_entries(run_id):
+            if entry.get("kind") != "tool_result":
+                continue
+            payload = entry.get("payload")
+            if not isinstance(payload, dict) or not payload.get("call_id"):
+                continue
+            result_ref = str(payload.get("result_ref") or "")
+            if result_ref:
+                results[str(payload["call_id"])] = result_ref
+        return results
+
     async def save_progress(self, cp: Checkpoint, *, iteration: int,
                             messages: list[Message]) -> None:
         cp.iteration = iteration
@@ -294,6 +308,25 @@ class CheckpointManager:
         await self.save(cp)
         if cp.owner_instance_id:
             await self._repo.release_lease(cp.run_id, cp.owner_instance_id)
+
+    async def sweep_stale_approvals(self, max_age_sec: float) -> int:
+        """把长期无人处理的等待确认统一取消，返回清扫条数。
+
+        这是服务端的最后一道保险：即使某个客户端版本根本没把选项卡渲染出来，
+        旧 `awaiting_approval` 也不会跨重启永久占着会话。
+        """
+        if max_age_sec <= 0:
+            return 0
+        cutoff = _now_ms() - int(max_age_sec * 1000)
+        rows = await self._repo.list_stale_awaiting(cutoff)
+        cancelled = 0
+        for row in rows:
+            cp = await self.load(str(row.get("run_id") or ""))
+            if cp is None or cp.status != STATUS_AWAITING_APPROVAL:
+                continue
+            await self.cancel(cp, iteration=cp.iteration, messages=cp.messages)
+            cancelled += 1
+        return cancelled
 
     # ---- HITL 审批断点 ----
 

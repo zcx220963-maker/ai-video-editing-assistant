@@ -1,0 +1,1153 @@
+{
+  "schema_version": 1,
+  "source": "canonical Storyline MCP tools/list inventory",
+  "capabilities": [
+    {
+      "id": "storyline.asr",
+      "tool": "asr",
+      "description": "Storyline MCP capability: asr",
+      "use_when": [
+        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+      ],
+      "avoid_when": [
+        "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
+      ],
+      "read_only": false,
+      "deferred": true,
+      "optional": true,
+      "approval": "required",
+      "surface": "stage",
+      "policy": {
+        "scope": "mcp",
+        "route_bound": true,
+        "side_effect": "write",
+        "mcp_server": "storyline",
+        "contract_read_only": false,
+        "execution_class": "controlled",
+        "direct_endpoint_bypass": false,
+        "endpoint_gateway": ""
+      },
+      "bindings": [
+        {
+          "kind": "mcp",
+          "server": "storyline",
+          "tool": "asr",
+          "priority": 100
+        }
+      ],
+      "outputs": [
+        "result"
+      ]
+    },
+    {
+      "id": "storyline.check_film",
+      "tool": "check_film",
+      "description": "Storyline MCP capability: check_film",
+      "use_when": [
+        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+      ],
+      "avoid_when": [
+        "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
+      ],
+      "read_only": false,
+      "deferred": true,
+      "optional": true,
+      "approval": "required",
+      "surface": "system",
+      "policy": {
+        "scope": "mcp",
+        "route_bound": false,
+        "side_effect": "write",
+        "mcp_server": "storyline",
+        "contract_read_only": false,
+        "execution_class": "safe_probe",
+        "direct_endpoint_bypass": false,
+        "endpoint_gateway": ""
+      },
+      "bindings": [
+        {
+          "kind": "mcp",
+          "server": "storyline",
+          "tool": "check_film",
+          "priority": 100
+        }
+      ],
+      "outputs": [
+        "result"
+      ]
+    },
+    {
+      "id": "storyline.check_shot_code",
+      "tool": "check_shot_code",
+      "description": "Storyline MCP capability: check_shot_code",
+      "use_when": [
+        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+      ],
+      "avoid_when": [
+        "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
+      ],
+      "read_only": false,
+      "deferred": true,
+      "optional": true,
+      "approval": "required",
+      "surface": "system",
+      "policy": {
+        "scope": "mcp",
+        "route_bound": false,
+        "side_effect": "write",
+        "mcp_server": "storyline",
+        "contract_read_only": false,
+        "execution_class": "safe_probe",
+        "direct_endpoint_bypass": false,
+        "endpoint_gateway": ""
+      },
+      "bindings": [
+        {
+          "kind": "mcp",
+          "server": "storyline",
+          "tool": "check_shot_code",
+          "priority": 100
+        }
+      ],
+      "outputs": [
+        "result"
+      ]
+    },
+    {
+      "id": "storyline.correct_transcript",
+      "tool": "correct_transcript",
+      "description": "Storyline MCP capability: correct_transcript",
+      "use_when": [
+        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+      ],
+      "avoid_when": [
+        "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
+      ],
+      "read_only": false,
+      "deferred": true,
+      "optional": true,
+      "approval": "required",
+      "surface": "stage",
+      "policy": {
+        "scope": "mcp",
+        "route_bound": true,
+        "side_effect": "write",
+        "mcp_server": "storyline",
+        "contract_read_only": false,
+        "execution_class": "controlled",
+        "direct_endpoint_bypass": false,
+        "endpoint_gateway": ""
+      },
+      "bindings": [
+        {
+          "kind": "mcp",
+          "server": "storyline",
+          "tool": "correct_transcript",
+          "priority": 100
+        }
+      ],
+      "outputs": [
+        "result"
+      ]
+    },
+    {
+      "id": "storyline.dag_contract",
+      "tool": "dag_contract",
+      "description": "Storyline MCP capability: dag_contract",
+      "use_when": [
+        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+      ],
+      "avoid_when": [
+        "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
+      ],
+      "read_only": false,
+      "deferred": true,
+      "optional": true,
+      "approval": "required",
+      "surface": "system",
+      "policy": {
+        "scope": "mcp",
+        "route_bound": false,
+        "side_effect": "write",
+        "mcp_server": "storyline",
+        "contract_read_only": false,
+        "execution_class": "safe_probe",
+        "direct_endpoint_bypass": false,
+        "endpoint_gateway": ""
+      },
+      "bindings": [
+        {
+          "kind": "mcp",
+          "server": "storyline",
+          "tool": "dag_contract",
+          "priority": 100
+        }
+      ],
+      "outputs": [
+        "result"
+      ]
+    },
+    {
+      "id": "storyline.filter_clips",
+      "tool": "filter_clips",
+      "description": "Storyline MCP capability: filter_clips",
+      "use_when": [
+        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+      ],
+      "avoid_when": [
+        "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
+      ],
+      "read_only": false,
+      "deferred": true,
+      "optional": true,
+      "approval": "required",
+      "surface": "stage",
+      "policy": {
+        "scope": "mcp",
+        "route_bound": true,
+        "side_effect": "write",
+        "mcp_server": "storyline",
+        "contract_read_only": false,
+        "execution_class": "controlled",
+        "direct_endpoint_bypass": false,
+        "endpoint_gateway": ""
+      },
+      "bindings": [
+        {
+          "kind": "mcp",
+          "server": "storyline",
+          "tool": "filter_clips",
+          "priority": 100
+        }
+      ],
+      "outputs": [
+        "result"
+      ]
+    },
+    {
+      "id": "storyline.generate_ai_transition",
+      "tool": "generate_ai_transition",
+      "description": "Storyline MCP capability: generate_ai_transition",
+      "use_when": [
+        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+      ],
+      "avoid_when": [
+        "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
+      ],
+      "read_only": false,
+      "deferred": true,
+      "optional": true,
+      "approval": "required",
+      "surface": "stage",
+      "policy": {
+        "scope": "mcp",
+        "route_bound": true,
+        "side_effect": "write",
+        "mcp_server": "storyline",
+        "contract_read_only": false,
+        "execution_class": "controlled",
+        "direct_endpoint_bypass": false,
+        "endpoint_gateway": ""
+      },
+      "bindings": [
+        {
+          "kind": "mcp",
+          "server": "storyline",
+          "tool": "generate_ai_transition",
+          "priority": 100
+        }
+      ],
+      "outputs": [
+        "result"
+      ]
+    },
+    {
+      "id": "storyline.generate_script",
+      "tool": "generate_script",
+      "description": "Storyline MCP capability: generate_script",
+      "use_when": [
+        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+      ],
+      "avoid_when": [
+        "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
+      ],
+      "read_only": false,
+      "deferred": true,
+      "optional": true,
+      "approval": "required",
+      "surface": "stage",
+      "policy": {
+        "scope": "mcp",
+        "route_bound": true,
+        "side_effect": "write",
+        "mcp_server": "storyline",
+        "contract_read_only": false,
+        "execution_class": "controlled",
+        "direct_endpoint_bypass": false,
+        "endpoint_gateway": ""
+      },
+      "bindings": [
+        {
+          "kind": "mcp",
+          "server": "storyline",
+          "tool": "generate_script",
+          "priority": 100
+        }
+      ],
+      "outputs": [
+        "result"
+      ]
+    },
+    {
+      "id": "storyline.generate_voiceover",
+      "tool": "generate_voiceover",
+      "description": "Storyline MCP capability: generate_voiceover",
+      "use_when": [
+        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+      ],
+      "avoid_when": [
+        "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
+      ],
+      "read_only": false,
+      "deferred": true,
+      "optional": true,
+      "approval": "required",
+      "surface": "stage",
+      "policy": {
+        "scope": "mcp",
+        "route_bound": true,
+        "side_effect": "write",
+        "mcp_server": "storyline",
+        "contract_read_only": false,
+        "execution_class": "controlled",
+        "direct_endpoint_bypass": false,
+        "endpoint_gateway": ""
+      },
+      "bindings": [
+        {
+          "kind": "mcp",
+          "server": "storyline",
+          "tool": "generate_voiceover",
+          "priority": 100
+        }
+      ],
+      "outputs": [
+        "result"
+      ]
+    },
+    {
+      "id": "storyline.group_clips",
+      "tool": "group_clips",
+      "description": "Storyline MCP capability: group_clips",
+      "use_when": [
+        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+      ],
+      "avoid_when": [
+        "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
+      ],
+      "read_only": false,
+      "deferred": true,
+      "optional": true,
+      "approval": "required",
+      "surface": "stage",
+      "policy": {
+        "scope": "mcp",
+        "route_bound": true,
+        "side_effect": "write",
+        "mcp_server": "storyline",
+        "contract_read_only": false,
+        "execution_class": "controlled",
+        "direct_endpoint_bypass": false,
+        "endpoint_gateway": ""
+      },
+      "bindings": [
+        {
+          "kind": "mcp",
+          "server": "storyline",
+          "tool": "group_clips",
+          "priority": 100
+        }
+      ],
+      "outputs": [
+        "result"
+      ]
+    },
+    {
+      "id": "storyline.load_media",
+      "tool": "load_media",
+      "description": "Storyline MCP capability: load_media",
+      "use_when": [
+        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+      ],
+      "avoid_when": [
+        "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
+      ],
+      "read_only": false,
+      "deferred": true,
+      "optional": true,
+      "approval": "required",
+      "surface": "stage",
+      "policy": {
+        "scope": "mcp",
+        "route_bound": true,
+        "side_effect": "write",
+        "mcp_server": "storyline",
+        "contract_read_only": false,
+        "execution_class": "controlled",
+        "direct_endpoint_bypass": false,
+        "endpoint_gateway": ""
+      },
+      "bindings": [
+        {
+          "kind": "mcp",
+          "server": "storyline",
+          "tool": "load_media",
+          "priority": 100
+        }
+      ],
+      "outputs": [
+        "result"
+      ]
+    },
+    {
+      "id": "storyline.patch_video",
+      "tool": "patch_video",
+      "description": "Storyline MCP capability: patch_video",
+      "use_when": [
+        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+      ],
+      "avoid_when": [
+        "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
+      ],
+      "read_only": false,
+      "deferred": true,
+      "optional": true,
+      "approval": "required",
+      "surface": "stage",
+      "policy": {
+        "scope": "mcp",
+        "route_bound": true,
+        "side_effect": "write",
+        "mcp_server": "storyline",
+        "contract_read_only": false,
+        "execution_class": "safe_probe",
+        "direct_endpoint_bypass": false,
+        "endpoint_gateway": ""
+      },
+      "bindings": [
+        {
+          "kind": "mcp",
+          "server": "storyline",
+          "tool": "patch_video",
+          "priority": 100
+        }
+      ],
+      "outputs": [
+        "result"
+      ]
+    },
+    {
+      "id": "storyline.plan_timeline",
+      "tool": "plan_timeline",
+      "description": "Storyline MCP capability: plan_timeline",
+      "use_when": [
+        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+      ],
+      "avoid_when": [
+        "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
+      ],
+      "read_only": false,
+      "deferred": true,
+      "optional": true,
+      "approval": "required",
+      "surface": "stage",
+      "policy": {
+        "scope": "mcp",
+        "route_bound": true,
+        "side_effect": "write",
+        "mcp_server": "storyline",
+        "contract_read_only": false,
+        "execution_class": "controlled",
+        "direct_endpoint_bypass": false,
+        "endpoint_gateway": ""
+      },
+      "bindings": [
+        {
+          "kind": "mcp",
+          "server": "storyline",
+          "tool": "plan_timeline",
+          "priority": 100
+        }
+      ],
+      "outputs": [
+        "result"
+      ]
+    },
+    {
+      "id": "storyline.plan_timeline_ai_transition",
+      "tool": "plan_timeline_ai_transition",
+      "description": "Storyline MCP capability: plan_timeline_ai_transition",
+      "use_when": [
+        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+      ],
+      "avoid_when": [
+        "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
+      ],
+      "read_only": false,
+      "deferred": true,
+      "optional": true,
+      "approval": "required",
+      "surface": "stage",
+      "policy": {
+        "scope": "mcp",
+        "route_bound": true,
+        "side_effect": "write",
+        "mcp_server": "storyline",
+        "contract_read_only": false,
+        "execution_class": "controlled",
+        "direct_endpoint_bypass": false,
+        "endpoint_gateway": ""
+      },
+      "bindings": [
+        {
+          "kind": "mcp",
+          "server": "storyline",
+          "tool": "plan_timeline_ai_transition",
+          "priority": 100
+        }
+      ],
+      "outputs": [
+        "result"
+      ]
+    },
+    {
+      "id": "storyline.plan_timeline_pro",
+      "tool": "plan_timeline_pro",
+      "description": "Storyline MCP capability: plan_timeline_pro",
+      "use_when": [
+        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+      ],
+      "avoid_when": [
+        "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
+      ],
+      "read_only": false,
+      "deferred": true,
+      "optional": true,
+      "approval": "required",
+      "surface": "stage",
+      "policy": {
+        "scope": "mcp",
+        "route_bound": true,
+        "side_effect": "write",
+        "mcp_server": "storyline",
+        "contract_read_only": false,
+        "execution_class": "controlled",
+        "direct_endpoint_bypass": false,
+        "endpoint_gateway": ""
+      },
+      "bindings": [
+        {
+          "kind": "mcp",
+          "server": "storyline",
+          "tool": "plan_timeline_pro",
+          "priority": 100
+        }
+      ],
+      "outputs": [
+        "result"
+      ]
+    },
+    {
+      "id": "storyline.preview_caption",
+      "tool": "preview_caption",
+      "description": "Storyline MCP capability: preview_caption",
+      "use_when": [
+        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+      ],
+      "avoid_when": [
+        "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
+      ],
+      "read_only": false,
+      "deferred": true,
+      "optional": true,
+      "approval": "required",
+      "surface": "system",
+      "policy": {
+        "scope": "mcp",
+        "route_bound": false,
+        "side_effect": "write",
+        "mcp_server": "storyline",
+        "contract_read_only": false,
+        "execution_class": "controlled",
+        "direct_endpoint_bypass": false,
+        "endpoint_gateway": "preview_system"
+      },
+      "bindings": [
+        {
+          "kind": "mcp",
+          "server": "storyline",
+          "tool": "preview_caption",
+          "priority": 100
+        }
+      ],
+      "outputs": [
+        "result"
+      ]
+    },
+    {
+      "id": "storyline.preview_shot",
+      "tool": "preview_shot",
+      "description": "Storyline MCP capability: preview_shot",
+      "use_when": [
+        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+      ],
+      "avoid_when": [
+        "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
+      ],
+      "read_only": false,
+      "deferred": true,
+      "optional": true,
+      "approval": "required",
+      "surface": "system",
+      "policy": {
+        "scope": "mcp",
+        "route_bound": false,
+        "side_effect": "write",
+        "mcp_server": "storyline",
+        "contract_read_only": false,
+        "execution_class": "controlled",
+        "direct_endpoint_bypass": false,
+        "endpoint_gateway": ""
+      },
+      "bindings": [
+        {
+          "kind": "mcp",
+          "server": "storyline",
+          "tool": "preview_shot",
+          "priority": 100
+        }
+      ],
+      "outputs": [
+        "result"
+      ]
+    },
+    {
+      "id": "storyline.preview_voice",
+      "tool": "preview_voice",
+      "description": "Storyline MCP capability: preview_voice",
+      "use_when": [
+        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+      ],
+      "avoid_when": [
+        "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
+      ],
+      "read_only": false,
+      "deferred": true,
+      "optional": true,
+      "approval": "required",
+      "surface": "system",
+      "policy": {
+        "scope": "mcp",
+        "route_bound": false,
+        "side_effect": "write",
+        "mcp_server": "storyline",
+        "contract_read_only": false,
+        "execution_class": "controlled",
+        "direct_endpoint_bypass": false,
+        "endpoint_gateway": "preview_system"
+      },
+      "bindings": [
+        {
+          "kind": "mcp",
+          "server": "storyline",
+          "tool": "preview_voice",
+          "priority": 100
+        }
+      ],
+      "outputs": [
+        "result"
+      ]
+    },
+    {
+      "id": "storyline.read_node_history",
+      "tool": "read_node_history",
+      "description": "Storyline MCP capability: read_node_history",
+      "use_when": [
+        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+      ],
+      "avoid_when": [
+        "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
+      ],
+      "read_only": false,
+      "deferred": true,
+      "optional": true,
+      "approval": "required",
+      "surface": "system",
+      "policy": {
+        "scope": "mcp",
+        "route_bound": false,
+        "side_effect": "write",
+        "mcp_server": "storyline",
+        "contract_read_only": false,
+        "execution_class": "controlled",
+        "direct_endpoint_bypass": false,
+        "endpoint_gateway": ""
+      },
+      "bindings": [
+        {
+          "kind": "mcp",
+          "server": "storyline",
+          "tool": "read_node_history",
+          "priority": 100
+        }
+      ],
+      "outputs": [
+        "result"
+      ]
+    },
+    {
+      "id": "storyline.render_status",
+      "tool": "render_status",
+      "description": "Storyline MCP capability: render_status",
+      "use_when": [
+        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+      ],
+      "avoid_when": [
+        "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
+      ],
+      "read_only": false,
+      "deferred": true,
+      "optional": true,
+      "approval": "required",
+      "surface": "system",
+      "policy": {
+        "scope": "mcp",
+        "route_bound": false,
+        "side_effect": "write",
+        "mcp_server": "storyline",
+        "contract_read_only": false,
+        "execution_class": "safe_probe",
+        "direct_endpoint_bypass": false,
+        "endpoint_gateway": ""
+      },
+      "bindings": [
+        {
+          "kind": "mcp",
+          "server": "storyline",
+          "tool": "render_status",
+          "priority": 100
+        }
+      ],
+      "outputs": [
+        "result"
+      ]
+    },
+    {
+      "id": "storyline.render_video",
+      "tool": "render_video",
+      "description": "Storyline MCP capability: render_video",
+      "use_when": [
+        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+      ],
+      "avoid_when": [
+        "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
+      ],
+      "read_only": false,
+      "deferred": true,
+      "optional": true,
+      "approval": "required",
+      "surface": "stage",
+      "policy": {
+        "scope": "mcp",
+        "route_bound": true,
+        "side_effect": "write",
+        "mcp_server": "storyline",
+        "contract_read_only": false,
+        "execution_class": "controlled",
+        "direct_endpoint_bypass": false,
+        "endpoint_gateway": ""
+      },
+      "bindings": [
+        {
+          "kind": "mcp",
+          "server": "storyline",
+          "tool": "render_video",
+          "priority": 100
+        }
+      ],
+      "outputs": [
+        "result"
+      ]
+    },
+    {
+      "id": "storyline.render_web",
+      "tool": "render_web",
+      "description": "Storyline MCP capability: render_web",
+      "use_when": [
+        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+      ],
+      "avoid_when": [
+        "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
+      ],
+      "read_only": false,
+      "deferred": true,
+      "optional": true,
+      "approval": "required",
+      "surface": "stage",
+      "policy": {
+        "scope": "mcp",
+        "route_bound": true,
+        "side_effect": "write",
+        "mcp_server": "storyline",
+        "contract_read_only": false,
+        "execution_class": "controlled",
+        "direct_endpoint_bypass": false,
+        "endpoint_gateway": ""
+      },
+      "bindings": [
+        {
+          "kind": "mcp",
+          "server": "storyline",
+          "tool": "render_web",
+          "priority": 100
+        }
+      ],
+      "outputs": [
+        "result"
+      ]
+    },
+    {
+      "id": "storyline.script_template_rec",
+      "tool": "script_template_rec",
+      "description": "Storyline MCP capability: script_template_rec",
+      "use_when": [
+        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+      ],
+      "avoid_when": [
+        "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
+      ],
+      "read_only": false,
+      "deferred": true,
+      "optional": true,
+      "approval": "required",
+      "surface": "stage",
+      "policy": {
+        "scope": "mcp",
+        "route_bound": true,
+        "side_effect": "write",
+        "mcp_server": "storyline",
+        "contract_read_only": false,
+        "execution_class": "controlled",
+        "direct_endpoint_bypass": false,
+        "endpoint_gateway": ""
+      },
+      "bindings": [
+        {
+          "kind": "mcp",
+          "server": "storyline",
+          "tool": "script_template_rec",
+          "priority": 100
+        }
+      ],
+      "outputs": [
+        "result"
+      ]
+    },
+    {
+      "id": "storyline.search_media",
+      "tool": "search_media",
+      "description": "Storyline MCP capability: search_media",
+      "use_when": [
+        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+      ],
+      "avoid_when": [
+        "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
+      ],
+      "read_only": false,
+      "deferred": true,
+      "optional": true,
+      "approval": "required",
+      "surface": "stage",
+      "policy": {
+        "scope": "mcp",
+        "route_bound": true,
+        "side_effect": "write",
+        "mcp_server": "storyline",
+        "contract_read_only": false,
+        "execution_class": "safe_probe",
+        "direct_endpoint_bypass": false,
+        "endpoint_gateway": ""
+      },
+      "bindings": [
+        {
+          "kind": "mcp",
+          "server": "storyline",
+          "tool": "search_media",
+          "priority": 100
+        }
+      ],
+      "outputs": [
+        "result"
+      ]
+    },
+    {
+      "id": "storyline.select_BGM",
+      "tool": "select_BGM",
+      "description": "Storyline MCP capability: select_BGM",
+      "use_when": [
+        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+      ],
+      "avoid_when": [
+        "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
+      ],
+      "read_only": false,
+      "deferred": true,
+      "optional": true,
+      "approval": "required",
+      "surface": "stage",
+      "policy": {
+        "scope": "mcp",
+        "route_bound": true,
+        "side_effect": "write",
+        "mcp_server": "storyline",
+        "contract_read_only": false,
+        "execution_class": "controlled",
+        "direct_endpoint_bypass": false,
+        "endpoint_gateway": ""
+      },
+      "bindings": [
+        {
+          "kind": "mcp",
+          "server": "storyline",
+          "tool": "select_BGM",
+          "priority": 100
+        }
+      ],
+      "outputs": [
+        "result"
+      ]
+    },
+    {
+      "id": "storyline.speech_rough_cut",
+      "tool": "speech_rough_cut",
+      "description": "Storyline MCP capability: speech_rough_cut",
+      "use_when": [
+        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+      ],
+      "avoid_when": [
+        "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
+      ],
+      "read_only": false,
+      "deferred": true,
+      "optional": true,
+      "approval": "required",
+      "surface": "stage",
+      "policy": {
+        "scope": "mcp",
+        "route_bound": true,
+        "side_effect": "write",
+        "mcp_server": "storyline",
+        "contract_read_only": false,
+        "execution_class": "controlled",
+        "direct_endpoint_bypass": false,
+        "endpoint_gateway": ""
+      },
+      "bindings": [
+        {
+          "kind": "mcp",
+          "server": "storyline",
+          "tool": "speech_rough_cut",
+          "priority": 100
+        }
+      ],
+      "outputs": [
+        "result"
+      ]
+    },
+    {
+      "id": "storyline.split_shots",
+      "tool": "split_shots",
+      "description": "Storyline MCP capability: split_shots",
+      "use_when": [
+        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+      ],
+      "avoid_when": [
+        "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
+      ],
+      "read_only": false,
+      "deferred": true,
+      "optional": true,
+      "approval": "required",
+      "surface": "stage",
+      "policy": {
+        "scope": "mcp",
+        "route_bound": true,
+        "side_effect": "write",
+        "mcp_server": "storyline",
+        "contract_read_only": false,
+        "execution_class": "controlled",
+        "direct_endpoint_bypass": false,
+        "endpoint_gateway": ""
+      },
+      "bindings": [
+        {
+          "kind": "mcp",
+          "server": "storyline",
+          "tool": "split_shots",
+          "priority": 100
+        }
+      ],
+      "outputs": [
+        "result"
+      ]
+    },
+    {
+      "id": "storyline.text_rec",
+      "tool": "text_rec",
+      "description": "Storyline MCP capability: text_rec",
+      "use_when": [
+        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+      ],
+      "avoid_when": [
+        "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
+      ],
+      "read_only": false,
+      "deferred": true,
+      "optional": true,
+      "approval": "required",
+      "surface": "stage",
+      "policy": {
+        "scope": "mcp",
+        "route_bound": true,
+        "side_effect": "write",
+        "mcp_server": "storyline",
+        "contract_read_only": false,
+        "execution_class": "controlled",
+        "direct_endpoint_bypass": false,
+        "endpoint_gateway": ""
+      },
+      "bindings": [
+        {
+          "kind": "mcp",
+          "server": "storyline",
+          "tool": "text_rec",
+          "priority": 100
+        }
+      ],
+      "outputs": [
+        "result"
+      ]
+    },
+    {
+      "id": "storyline.transition_rec",
+      "tool": "transition_rec",
+      "description": "Storyline MCP capability: transition_rec",
+      "use_when": [
+        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+      ],
+      "avoid_when": [
+        "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
+      ],
+      "read_only": false,
+      "deferred": true,
+      "optional": true,
+      "approval": "required",
+      "surface": "stage",
+      "policy": {
+        "scope": "mcp",
+        "route_bound": true,
+        "side_effect": "write",
+        "mcp_server": "storyline",
+        "contract_read_only": false,
+        "execution_class": "controlled",
+        "direct_endpoint_bypass": false,
+        "endpoint_gateway": ""
+      },
+      "bindings": [
+        {
+          "kind": "mcp",
+          "server": "storyline",
+          "tool": "transition_rec",
+          "priority": 100
+        }
+      ],
+      "outputs": [
+        "result"
+      ]
+    },
+    {
+      "id": "storyline.understand_clips",
+      "tool": "understand_clips",
+      "description": "Storyline MCP capability: understand_clips",
+      "use_when": [
+        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+      ],
+      "avoid_when": [
+        "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
+      ],
+      "read_only": false,
+      "deferred": true,
+      "optional": true,
+      "approval": "required",
+      "surface": "stage",
+      "policy": {
+        "scope": "mcp",
+        "route_bound": true,
+        "side_effect": "write",
+        "mcp_server": "storyline",
+        "contract_read_only": false,
+        "execution_class": "controlled",
+        "direct_endpoint_bypass": false,
+        "endpoint_gateway": ""
+      },
+      "bindings": [
+        {
+          "kind": "mcp",
+          "server": "storyline",
+          "tool": "understand_clips",
+          "priority": 100
+        }
+      ],
+      "outputs": [
+        "result"
+      ]
+    },
+    {
+      "id": "storyline.write_short_shots",
+      "tool": "write_short_shots",
+      "description": "Storyline MCP capability: write_short_shots",
+      "use_when": [
+        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+      ],
+      "avoid_when": [
+        "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
+      ],
+      "read_only": false,
+      "deferred": true,
+      "optional": true,
+      "approval": "required",
+      "surface": "stage",
+      "policy": {
+        "scope": "mcp",
+        "route_bound": true,
+        "side_effect": "write",
+        "mcp_server": "storyline",
+        "contract_read_only": false,
+        "execution_class": "controlled",
+        "direct_endpoint_bypass": false,
+        "endpoint_gateway": ""
+      },
+      "bindings": [
+        {
+          "kind": "mcp",
+          "server": "storyline",
+          "tool": "write_short_shots",
+          "priority": 100
+        }
+      ],
+      "outputs": [
+        "result"
+      ]
+    }
+  ]
+}

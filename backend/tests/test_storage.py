@@ -188,15 +188,16 @@ PATH_COLS = {"path", "file_path", "local_path", "abs_path", "filepath", "dir", "
 
 async def test_schema_static() -> None:
     tables, sequences, sql = load_schema()
-    check(len(tables) == 23, f"23 张表（实得 {len(tables)}）")
+    check(len(tables) == 28, f"28 张表（实得 {len(tables)}）")
     check(sequences == frozenset({"task_seq"}), "序列只声明 task_seq")
     check(set(tables) == {
         "users", "conversations", "messages", "materials", "upload_sessions",
         "artifacts", "render_jobs",
         "checkpoints", "checkpoint_entries", "inbox_messages", "tasks", "task_edges",
         "subagents", "scheduled_jobs", "memories", "skills", "skill_files", "timelines",
-        "app_secrets", "token_usage", "mcp_servers", "retrieval_hits", "asset_library"},
-        "表名与设计一一对应（retrieval_hits 是出处闸那一笔账，asset_library 是 R2 全局素材库）")
+        "app_secrets", "token_usage", "mcp_servers", "retrieval_hits", "asset_library",
+        "memory_entries", "param_slots", "entity_alias", "memory_audit", "memory_events"},
+        "表名与设计一一对应（含 Memory v2 五张表）")
 
     n_create = sql.count("CREATE TABLE")
     check(n_create == sql.count("CREATE TABLE IF NOT EXISTS"), "建表语句全幂等")
@@ -243,6 +244,21 @@ async def test_schema_static() -> None:
     check(in_schema == in_mig and "awaiting_approval" in in_schema,
           f"checkpoints.status 取值两边一致且含挂起态"
           f"（schema={sorted(in_schema)}，migrations={sorted(in_mig)}）")
+
+    # checkpoint_entries.kind 有多次历史放宽。任何后出现的窄定义都会覆盖前面的定义，
+    # 真 PG 上的表现是 tool_call/tool_result 写不进去，而内存替身完全测不到。
+    expected_kinds = set(tables["checkpoint_entries"].column("kind").enum or ())
+    migration_kind_sets: list[set[str]] = []
+    for m in re.finditer(
+            r"checkpoint_entries_kind_check(.*?);", mig, re.I | re.S):
+        for values in re.findall(r"kind\s+IN\s*\(([^)]*)\)", m.group(1), re.I):
+            migration_kind_sets.append({
+                x.strip().strip("'") for x in values.split(",") if x.strip()
+            })
+    check(migration_kind_sets
+          and all(values == expected_kinds for values in migration_kind_sets),
+          "checkpoint_entries.kind 的每次迁移定义都与 schema 五档完全一致"
+          f"（schema={sorted(expected_kinds)}，migrations={migration_kind_sets}）")
     check(not [s for s in split_statements(sql) if s.upper().startswith("ALTER")],
           "schema.sql 仍不含 ALTER：放宽一律在 migrations.sql")
 

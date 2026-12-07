@@ -707,21 +707,46 @@ class SkillLoader:
                     self.last_import_report = got
             except Exception as exc:  # noqa: BLE001 - 组件登记失败不许拦导入
                 print(f"[skills] 组件登记失败（技能本身已可用）：{str(exc)[:300]}")
-        # **`retired/` 里的技能要从库里删掉**（2026-10-26）。原来这里只 upsert、从不删，
-        # 于是移走的旧技能永远留在库里、还会被模型选中。真机：`motion_explainer_skill`
-        # （59 KB，旧链整本手册）文件早挪到 `examples/retired/`，库里仍在，模型每次出片
-        # 先误加载它、烧掉 15 次调用和 4 个报错，才转去正确的 `short_video_skill`。
-        # 只清系统内置的（`owner_user_id is None`），不碰用户自己导入的同名技能。
+        # 系统内置退役技能只按**显式清单**删除，不做“库里有但盘上没有”的全库差集：
+        # 用户技能和运行期生成的 style_* 本来就不在导入目录里，全库差集会误删。
+        # 旧 `examples/retired/*/SKILL.md` 继续兼容，并合并进同一份退役名单。
+        if owner_user_id is None:
+            for name in self.retired_builtin_names(root):
+                row = await self._skills.get(name)
+                if row is None or row.get("owner_user_id") is not None:
+                    continue
+                # 必须走统一 drop：skills 行、skill_files 行与 MinIO 附件一起清理。
+                await self.drop(name)
+        return imported
+
+    @staticmethod
+    def retired_builtin_names(skills_dir: str | Path) -> set[str]:
+        """读取显式退役清单，并兼容旧 `examples/retired/*/SKILL.md`。"""
+        root = Path(skills_dir)
+        names: set[str] = set()
+        manifest = root.parent / "retired_skills.json"
+        if manifest.is_file():
+            try:
+                raw = json.loads(manifest.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as exc:
+                raise ValueError(f"退役技能清单无效：{manifest}：{exc}") from exc
+            rows = raw.get("builtin_skills") if isinstance(raw, Mapping) else raw
+            if not isinstance(rows, (list, tuple)):
+                raise ValueError(
+                    f"退役技能清单必须是数组或包含 builtin_skills 数组：{manifest}")
+            names.update(str(name).strip() for name in rows if str(name).strip())
         retired = root.parent / "retired"
-        if owner_user_id is None and retired.is_dir():
+        if retired.is_dir():
             for sub in sorted(retired.iterdir()):
                 md = sub / "SKILL.md"
                 if not sub.is_dir() or not md.exists():
                     continue
-                meta_r, _body_r = _parse_frontmatter(
+                meta, _body = _parse_frontmatter(
                     md.read_text(encoding="utf-8", errors="ignore"))
-                await self._skills.drop(meta_r.get("name") or sub.name)
-        return imported
+                name = str(meta.get("name") or sub.name).strip()
+                if name:
+                    names.add(name)
+        return names
 
     async def import_zip(self, filename: str, data: bytes,
                          *, max_bytes: int = 40 * 1024 * 1024,

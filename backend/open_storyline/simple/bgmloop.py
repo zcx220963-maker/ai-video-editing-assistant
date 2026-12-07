@@ -13,9 +13,11 @@
 
 from __future__ import annotations
 
+import hashlib
+import uuid
 from pathlib import Path
 
-from .ffmpeg import duration, run
+from .ffmpeg import duration, run, run_atomic
 
 #: 交叉淡化宽度的上下限（秒），按原长比例取中间值。
 XFADE_MAX, XFADE_MIN, XFADE_RATIO = 2.0, 0.4, 0.03
@@ -27,12 +29,33 @@ def seamless_loop(bgm: Path, work: Path) -> Path:
     xf = min(XFADE_MAX, max(XFADE_MIN, dur * XFADE_RATIO)) if dur > 0 else 0.0
     if dur <= xf * 3:
         return bgm                      # 太短，不值得做（也避免除零/越界）
-    out = work / "bgm-loop.m4a"
-    run(["-i", str(bgm), "-filter_complex",
-         f"[0:a]atrim=0:{xf:.3f},asetpts=PTS-STARTPTS[head];"
-         f"[0:a]atrim={dur - xf:.3f}:{dur:.3f},asetpts=PTS-STARTPTS[tail];"
-         f"[0:a]atrim={xf:.3f}:{dur - xf:.3f},asetpts=PTS-STARTPTS[mid];"
-         f"[tail][head]acrossfade=d={xf:.3f}:c1=tri:c2=tri[blend];"
-         f"[blend][mid]concat=n=2:v=0:a=1[a]",
-         "-map", "[a]", "-c:a", "aac", "-b:a", "192k", str(out)])
+    work.mkdir(parents=True, exist_ok=True)
+    st = bgm.stat()
+    digest = hashlib.sha1(
+        f"{bgm.resolve()}|{st.st_size}|{st.st_mtime_ns}".encode("utf-8")
+    ).hexdigest()[:16]
+    out = work / f"bgm-loop-{digest}.m4a"
+    if out.is_file() and out.stat().st_size > 1024:
+        return out
+    # 不用 acrossfade：本机系统 ffmpeg 在这个滤镜上会直接访问冲突，
+    # Remotion 的精简 ffmpeg 又根本没编进 acrossfade。改成三步落盘：
+    # 先做 2 秒交叉块，再和原曲中段在两路输入上 concat。旧版 ffmpeg
+    # 对“同一输入拆四路再 concat”的复杂图不稳，分步是可复现的。
+    blend = work / f".bgm-loop-{digest}-{uuid.uuid4().hex}.wav"
+    try:
+        run(["-i", str(bgm), "-filter_complex",
+             f"[0:a]atrim=0:{xf:.3f},asetpts=PTS-STARTPTS,"
+             f"afade=t=in:st=0:d={xf:.3f}[head];"
+             f"[0:a]atrim={dur - xf:.3f}:{dur:.3f},asetpts=PTS-STARTPTS,"
+             f"afade=t=out:st=0:d={xf:.3f}[tail];"
+             f"[tail][head]amix=inputs=2:duration=longest:"
+             f"dropout_transition=0[blend]",
+             "-map", "[blend]", "-ar", "48000", "-ac", "2", str(blend)])
+        run_atomic(["-i", str(blend), "-i", str(bgm), "-filter_complex",
+                    f"[1:a]atrim={xf:.3f}:{dur - xf:.3f},asetpts=PTS-STARTPTS[mid];"
+                    f"[0:a][mid]concat=n=2:v=0:a=1[a]",
+                    "-map", "[a]", "-ar", "48000", "-ac", "2",
+                    "-c:a", "aac", "-b:a", "192k", str(out)], out)
+    finally:
+        blend.unlink(missing_ok=True)
     return out

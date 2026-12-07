@@ -37,7 +37,6 @@
 
 from __future__ import annotations
 
-import shutil
 from typing import Any
 
 from agent_framework.orchestration import BaseNode, NodeConfig, NodeState
@@ -148,6 +147,9 @@ class WriteShortShotsNode(_ShortFilmNode):
         "旁白与配乐是两条独立音轨：`voice=false` 也能单独配乐（`bgm` 会写进工程，"
         "`render_short_film` 直接用它）。"
         "出片前想先看画面，传 `preview=true` 会回每镜一张静帧链接。"
+        "**本节点只负责从分镜新建影片，不接受 film_id。**"
+        "给已有影片加旁白或按现有字幕配音必须调用原生工具 "
+        "`voice_short_film(film_id)`，不要用本节点重建分镜。"
     )
     required_nodes = ["plan_short_film"]
     output_keys = ("film_id",)
@@ -224,6 +226,8 @@ class WriteShortShotsNode(_ShortFilmNode):
                 from pathlib import Path
 
                 track = None
+                voice_track = None
+                bgm_meta: dict[str, Any] = {}
                 vinfo = got.get("voice") or {}
                 if vinfo and not vinfo.get("degraded"):
                     from ..simple import voice as vo
@@ -231,6 +235,7 @@ class WriteShortShotsNode(_ShortFilmNode):
                     track = vo.build_track(
                         [Path(p) if p else None for p in vinfo.get("files") or []],
                         got["secs"], kernel.out_dir() / f"track-{film_id}.m4a")
+                    voice_track = track
                 if bgm_name or _picked is not None:
                     from agent_framework import bgm as bgm_pick
 
@@ -240,11 +245,20 @@ class WriteShortShotsNode(_ShortFilmNode):
                         total_sec=got["total_sec"], work_dir=kernel.out_dir() / "bgm",
                         bgm_name=bgm_name, picked=_picked)
                     bgm_used = (tune or {}).get("filename") or ""
+                    if tune:
+                        bgm_meta = {
+                            "filename": tune.get("filename") or "",
+                            "material_id": tune.get("material_id") or "",
+                            "origin": tune.get("origin") or "",
+                        }
                 if track is not None:
-                    dst = project.dir_of(film_id) / "audio.m4a"
-                    if Path(track).resolve() != dst.resolve():
-                        shutil.copyfile(track, dst)
-                    project.update(film_id, audio="audio.m4a")
+                    bundle = pipeline.save_voice_bundle(
+                        film_id, vinfo,
+                        voice_track=voice_track,
+                        final_track=track,
+                        bgm=bgm_meta,
+                    )
+                    project.update(film_id, **bundle)
                     audio_name = "audio.m4a"
             except Exception as exc:  # noqa: BLE001 —— 音轨失败不该拦写镜
                 audio_error = f"{type(exc).__name__}: {exc}"
@@ -262,6 +276,7 @@ class WriteShortShotsNode(_ShortFilmNode):
             "variety": got.get("variety"),
             "voice": ("none" if not (got.get("voice") or {}) else
                       ("failed" if (got.get("voice") or {}).get("degraded") else "ok")),
+            "voice_failed_shots": (got.get("voice") or {}).get("failed") or [],
             "audio": audio_name,
             "bgm": bgm_used,
         }
@@ -306,9 +321,23 @@ class RenderShortFilmNode(_ShortFilmNode):
         # 这段原来在 HTTP、原生工具、节点里各抄了一遍，改一处忘另一处。
         got = await pipeline.render_and_publish(
             film_id, storage=self.storage, user_id=user_id)
+        jobs = self.storage.render_jobs
+        job_row = await jobs.get(state.session_id, state.artifact_id)
+        await jobs.succeed(
+            state.session_id,
+            state.artifact_id,
+            str(got.get("object_key") or ""),
+            float(got.get("duration") or 0.0),
+            result={
+                k: v for k, v in got.items()
+                if k not in {"media_url"}
+            },
+            attempt=str((job_row or {}).get("attempt") or "") or None,
+        )
         return {
             **got,
             "title": str((proj.get("plan") or {}).get("title") or ""),
+            "voice_failed_shots": (proj.get("voice_profile") or {}).get("failed_shots") or [],
             "__model_view__": {k: got[k] for k in
                                ("film_id", "duration", "shots", "voice", "size_mb")},
         }

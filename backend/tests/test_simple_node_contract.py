@@ -90,8 +90,9 @@ def main() -> None:
     check("bgm" in props, "写镜节点收 bgm（点名才配）")
     check("voice" in props, "写镜节点仍收 voice（两条轨各管各的）")
     nodes_src = src("open_storyline/nodes/simple_nodes.py")
-    check('project.update(film_id, audio="audio.m4a")' in nodes_src,
-          "写镜把配乐/旁白落成工程音轨（渲染节点照用，不用再传 track）")
+    check("pipeline.save_voice_bundle(" in nodes_src
+          and "project.update(film_id, **bundle)" in nodes_src,
+          "写镜把配乐/旁白/manifest 落成工程音轨（渲染节点照用，也能重配失败镜）")
     check("bgm_name=bgm_name, picked=_picked" in nodes_src,
           "写镜走 `bgm.mix_into` 同一个入口，卡拍与混音用同一首")
 

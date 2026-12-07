@@ -450,6 +450,40 @@ class ScriptedFailureTool(Tool):
                         counts_as_failure=False)
 
 
+class RenderFailureTool(Tool):
+    """渲染节点的真实失败形状：JSON 里带进度秒数，但底层错误是同一个。"""
+
+    name = "render_short_film"
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    @property
+    def description(self) -> str:
+        return "确定性渲染失败替身"
+
+    @property
+    def parameters(self) -> dict[str, Any]:
+        return {"type": "object", "properties": {"film_id": {"type": "string"}},
+                "required": ["film_id"]}
+
+    @property
+    def read_only(self) -> bool:
+        return False
+
+    async def execute(self, **kwargs: Any) -> str:
+        self.calls += 1
+        import json
+        return json.dumps({
+            "node": self.name,
+            "render": {
+                "status": "failed", "stage": "queued",
+                "seconds_since_update": self.calls / 10,
+                "error": "渲染任务异常：渲染失败：makeCancelSignal is not defined",
+            },
+        }, ensure_ascii=False)
+
+
 def build_agent(steps: list[Any], *, tools: list[Tool]) -> AgentOnceRun:
     reg = ToolRegistry()
     for t in tools:
@@ -1786,6 +1820,30 @@ async def case_ab_stall_rescue_hides_the_dead_tool() -> None:
           f"㉘ 链子照常收口：{chain_violations(agent.llm.calls[-1])}")
 
 
+async def case_ad_deterministic_render_error_is_not_retried() -> None:
+    print("\n=== ㉙ 确定性渲染错误：同参数第二次不再真执行 ===")
+    tool = RenderFailureTool()
+    agent = build_agent(
+        [("tool", tool.name, {"film_id": "film-1"}),
+         ("tool", tool.name, {"film_id": "film-1"}),
+         ("answer", "渲染环境需要先修复")],
+        tools=[tool])
+    out = await agent.run(
+        Session(user_id="u", conversation_id="c_guard_render_deterministic"),
+        "重试渲染")
+    last = agent.llm.calls[-1]
+    tool_msgs = [str(m.get("content") or "") for m in last
+                 if m.get("role") == "tool"]
+    check(tool.calls == 1,
+          f"★ 同一确定性错误只真执行一次（实际 {tool.calls} 次）")
+    check(any("确定性错误" in text and "这次没有执行" in text
+              for text in tool_msgs),
+          "第二次原样调用被明确拦下，并说明换路或修环境")
+    check(out == "渲染环境需要先修复", f"run 能正常收尾：{out}")
+    check(chain_violations(last) == [],
+          f"拒绝回执仍按 tool_call_id 收口：{chain_violations(last)}")
+
+
 async def main() -> int:
     await case_a_order_after_failure()
     await case_b_same_batch_two_calls()
@@ -1833,6 +1891,7 @@ async def main() -> int:
     await case_aa_exhausted_tool_leaves_the_schema()
     await case_ab_stall_rescue_hides_the_dead_tool()
     await case_ac_search_repeats_run_free()
+    await case_ad_deterministic_render_error_is_not_retried()
     print("\n" + ("SMOKE PASSED" if not FAILS else f"SMOKE FAILED：{FAILS}"), flush=True)
     print(f"用例 {CHECKS} 条", flush=True)
     return 0 if not FAILS else 1

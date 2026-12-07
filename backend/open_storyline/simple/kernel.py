@@ -319,7 +319,8 @@ async def stills_frames(code: str, frames: list[int], *,
 async def render(code: str, *, seconds: float = DEFAULT_SECONDS,
                  aspect: str = DEFAULT_ASPECT, fps: int = DEFAULT_FPS,
                  out_path: str | Path | None = None, draft: bool = False,
-                 base: str | None = None) -> tuple[Path, dict[str, Any]]:
+                 base: str | None = None,
+                 on_progress: Any = None) -> tuple[Path, dict[str, Any]]:
     """渲成片并落盘。返回 ``(路径, 渲染回执)``。
 
     **超时按帧数算，不用固定值**：`rc.render_shot` 缺省 900 秒，而渲染是纯 CPU、
@@ -334,13 +335,61 @@ async def render(code: str, *, seconds: float = DEFAULT_SECONDS,
     key = cache_key(code, aspect=aspect, fps=fps, frames=frames)
     # 0.6 秒/帧是实测 330ms 的两倍余量，再加 300 秒给 bundle 与首帧。
     timeout = max(900, int(frames * 0.6) + 300)
+
+    def progress(done: int, total: int) -> None:
+        if on_progress is None:
+            return
+        try:
+            on_progress(done, total)
+        except Exception:  # noqa: BLE001 - 进度回投不能影响渲染
+            pass
+
+    progress(0, frames)
+    stop = asyncio.Event()
+
+    async def poll_progress() -> None:
+        while not stop.is_set():
+            await asyncio.sleep(1.5)
+            try:
+                row = await asyncio.to_thread(
+                    rc.render_progress, key, base=base, timeout=8)
+            except Exception:  # noqa: BLE001 - 短查询失败下一轮再试
+                continue
+            if not row.get("found"):
+                continue
+            if row.get("status") == "done":
+                progress(frames, frames)
+                return
+            raw_progress = float(row.get("progress") or 0)
+            rendered = int(row.get("rendered_frames") or 0)
+            done = max(rendered, round(raw_progress * frames))
+            progress(max(0, min(frames, done)), frames)
+
+    progress_task = asyncio.create_task(poll_progress())
     try:
-        res = await asyncio.to_thread(
-            rc.render_shot, code=code, cache_key=key, input_props=props,
-            render={"draft": True} if draft else None, base=base, timeout=timeout)
+        try:
+            res = await asyncio.to_thread(
+                rc.render_shot, code=code, cache_key=key, input_props=props,
+                render={"draft": True} if draft else None, base=base, timeout=timeout)
+        except asyncio.CancelledError:
+            # 外层 cancel guard 已经取消 Agent；这里再通知 Remotion 主动中止
+            # renderMedia 和它下面的 ffmpeg。线程本身不可 kill，但远端任务会退出。
+            try:
+                await asyncio.to_thread(rc.cancel_render, key, base=base)
+            except Exception:  # noqa: BLE001 - 取消失败也要继续向上抛取消
+                pass
+            raise
+        finally:
+            stop.set()
+            progress_task.cancel()
+            try:
+                await progress_task
+            except (asyncio.CancelledError, Exception):
+                pass
     except rc.RemotionError as exc:
         raise KernelError("render", f"渲染失败：{exc}",
                           lint_errors=list(getattr(exc, "lint_errors", []) or [])) from exc
+    progress(frames, frames)
 
     dest = Path(out_path) if out_path else (out_dir() / f"{key}.mp4")
     try:

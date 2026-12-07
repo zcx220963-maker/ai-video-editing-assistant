@@ -1,0 +1,263 @@
+{
+  "name": "short_video_skill",
+  "version": 3,
+  "workflows": {
+    "video_create_direct": {
+      "description": "零素材视频直接出片，不展示分镜",
+      "stages": [
+        {
+          "id": "create",
+          "section": "video-create-direct",
+          "capabilities": ["video.search", "video.create"],
+          "requires": ["user_request"],
+          "produces": ["film_id", "video", "media_url"],
+          "completion": {"capability": "video.create"}
+        },
+        {
+          "id": "verify",
+          "section": "video-verify",
+          "capabilities": ["film.inspect"],
+          "requires": ["film_id"],
+          "produces": ["verified_result"],
+          "artifact_map": {"verified_result": "verified_result"},
+          "completion": {"capability": "film.inspect"}
+        }
+      ]
+    },
+    "video_create_planned": {
+      "description": "先展示并确认分镜，再生成成片",
+      "stages": [
+        {
+          "id": "plan_storyboard",
+          "section": "video-create-plan",
+          "capabilities": ["video.search", "video.storyboard"],
+          "requires": ["user_request"],
+          "produces": ["plan"],
+          "artifact_map": {"plan": "output"},
+          "completion_when": {"output.shots": "__nonempty_list__"},
+          "completion": {"capability": "video.storyboard"}
+        },
+        {
+          "id": "confirm_storyboard",
+          "section": "video-create-confirm",
+          "capabilities": [],
+          "requires": ["plan"],
+          "gate": {"approve": "create", "adjust": "plan_storyboard"}
+        },
+        {
+          "id": "create",
+          "section": "video-create-confirmed",
+          "capabilities": ["video.create"],
+          "requires": ["plan"],
+          "produces": ["film_id", "video", "media_url"],
+          "completion": {"capability": "video.create"}
+        },
+        {
+          "id": "verify",
+          "section": "video-verify",
+          "capabilities": ["film.inspect"],
+          "requires": ["film_id"],
+          "produces": ["verified_result"],
+          "artifact_map": {"verified_result": "verified_result"},
+          "completion": {"capability": "film.inspect"}
+        }
+      ]
+    },
+    "video_edit": {
+      "description": "定位已有影片，修改单镜，确认静帧后重渲",
+      "stages": [
+        {
+          "id": "resolve_film",
+          "section": "existing-film",
+          "capabilities": ["film.list", "film.inspect"],
+          "requires": ["user_request"],
+          "produces": ["film_id"],
+          "completion": {"capability": "film.inspect"}
+        },
+        {
+          "id": "edit_shot",
+          "section": "video-edit-shot",
+          "capabilities": ["film.inspect", "film.reshoot"],
+          "requires": ["film_id"],
+          "produces": ["film_id", "shot", "stills"],
+          "completion": {"capability": "film.reshoot"}
+        },
+        {
+          "id": "confirm_shot",
+          "section": "video-edit-confirm",
+          "capabilities": [],
+          "requires": ["stills"],
+          "gate": {"approve": "render", "adjust": "edit_shot"}
+        },
+        {
+          "id": "render",
+          "section": "video-edit-render",
+          "capabilities": ["film.render"],
+          "requires": ["film_id", "shot"],
+          "produces": ["film_id", "video", "media_url"],
+          "completion": {"capability": "film.render"}
+        },
+        {
+          "id": "verify",
+          "section": "video-verify",
+          "capabilities": ["film.inspect"],
+          "requires": ["film_id"],
+          "produces": ["verified_result"],
+          "artifact_map": {"verified_result": "verified_result"},
+          "completion": {"capability": "film.inspect"}
+        }
+      ]
+    },
+    "video_render": {
+      "description": "按现有工程重渲整片并核验",
+      "stages": [
+        {
+          "id": "resolve_film",
+          "section": "existing-film",
+          "capabilities": ["film.list", "film.inspect"],
+          "requires": ["user_request"],
+          "produces": ["film_id"],
+          "completion": {"capability": "film.inspect"}
+        },
+        {
+          "id": "render",
+          "section": "video-render",
+          "capabilities": ["film.render"],
+          "requires": ["film_id"],
+          "produces": ["film_id", "video", "media_url"],
+          "completion": {"capability": "film.render"}
+        },
+        {
+          "id": "verify",
+          "section": "video-verify",
+          "capabilities": ["film.inspect"],
+          "requires": ["film_id"],
+          "produces": ["verified_result"],
+          "artifact_map": {"verified_result": "verified_result"},
+          "completion": {"capability": "film.inspect"}
+        }
+      ]
+    },
+    "video_export": {
+      "description": "把已有影片导出为可运行 Remotion 工程",
+      "stages": [
+        {
+          "id": "resolve_film",
+          "section": "existing-film",
+          "capabilities": ["film.list", "film.inspect"],
+          "requires": ["user_request"],
+          "produces": ["film_id"],
+          "completion": {"capability": "film.inspect"}
+        },
+        {
+          "id": "export",
+          "section": "video-export",
+          "capabilities": ["film.export"],
+          "requires": ["film_id"],
+          "produces": ["film_id", "zip_url"],
+          "completion": {"capability": "film.export"}
+        }
+      ]
+    },
+    "audio_edit": {
+      "description": "给已有影片同时添加或替换 BGM 并重新生成旁白",
+      "stages": [
+        {
+          "id": "resolve_film",
+          "section": "existing-film",
+          "capabilities": ["film.list", "film.inspect"],
+          "requires": ["user_request"],
+          "produces": ["film_id"],
+          "completion": {"capability": "film.inspect"}
+        },
+        {
+          "id": "replace_bgm",
+          "section": "audio-edit-bgm",
+          "capabilities": ["film.replace_bgm"],
+          "requires": ["film_id"],
+          "produces": ["video_object_key", "bgm_metadata"],
+          "completion": {"capability": "film.replace_bgm"}
+        },
+        {
+          "id": "generate_voice",
+          "section": "audio-edit-voice",
+          "capabilities": ["film.voiceover"],
+          "requires": ["film_id"],
+          "produces": ["video_object_key", "voice_profile"],
+          "completion": {"capability": "film.voiceover"}
+        },
+        {
+          "id": "verify",
+          "section": "audio-edit-verify",
+          "capabilities": ["film.inspect"],
+          "requires": ["video_object_key"],
+          "produces": ["verified_result"],
+          "artifact_map": {"verified_result": "verified_result"},
+          "completion": {"capability": "film.inspect"}
+        }
+      ]
+    },
+    "bgm_edit": {
+      "description": "只给已有成片添加或替换 BGM",
+      "stages": [
+        {
+          "id": "resolve_film",
+          "section": "existing-film",
+          "capabilities": ["film.list", "film.inspect"],
+          "requires": ["user_request"],
+          "produces": ["film_id"],
+          "completion": {"capability": "film.inspect"}
+        },
+        {
+          "id": "apply_bgm",
+          "section": "bgm-edit",
+          "capabilities": ["film.replace_bgm"],
+          "requires": ["film_id", "bgm"],
+          "produces": ["video_object_key", "bgm_metadata"],
+          "completion": {"capability": "film.replace_bgm"},
+          "next": "verify"
+        },
+        {
+          "id": "verify",
+          "section": "bgm-edit",
+          "capabilities": ["film.inspect"],
+          "requires": ["video_object_key"],
+          "produces": ["verified_result"],
+          "artifact_map": {"verified_result": "verified_result"},
+          "completion": {"capability": "film.inspect"}
+        }
+      ]
+    },
+    "voice_edit": {
+      "description": "给已有成片生成或替换旁白",
+      "stages": [
+        {
+          "id": "resolve_film",
+          "section": "existing-film",
+          "capabilities": ["film.list", "film.inspect"],
+          "requires": ["user_request"],
+          "produces": ["film_id"],
+          "completion": {"capability": "film.inspect"}
+        },
+        {
+          "id": "generate_voice",
+          "section": "voice-edit",
+          "capabilities": ["film.voiceover"],
+          "requires": ["film_id"],
+          "produces": ["video_object_key", "voice_profile"],
+          "completion": {"capability": "film.voiceover"},
+          "next": "verify"
+        },
+        {
+          "id": "verify",
+          "section": "voice-edit",
+          "capabilities": ["film.inspect"],
+          "requires": ["video_object_key"],
+          "produces": ["verified_result"],
+          "artifact_map": {"verified_result": "verified_result"},
+          "completion": {"capability": "film.inspect"}
+        }
+      ]
+    }
+  }
+}

@@ -7,6 +7,8 @@ Agent 内部的 per-session 锁是同一语义的兜底。
 
 from __future__ import annotations
 
+import os
+import time
 from typing import Any
 
 from .agent import Agent
@@ -28,6 +30,8 @@ ENTRY_AUTO = "auto"
 ENTRY_PLAN = "plan"
 _ENTRIES = frozenset({ENTRY_AUTO, ENTRY_PLAN})
 CONSUMER_GROUP = "agent-workers"
+#: 等待确认多久后允许被新消息自动解除。默认 30 分钟；0 表示关闭自动过期。
+APPROVAL_STALE_SEC = float(os.environ.get("APPROVAL_STALE_SEC", "1800") or 0)
 
 
 def _same_intent(previous: str | None, incoming: str) -> bool:
@@ -201,6 +205,20 @@ class SessionConsumer:
                             try:
                                 ap_cp = await cp_mgr.awaiting_approval_for_session(sid)
                             except Exception:
+                                ap_cp = None
+                        # 页面可能因旧版本、渲染异常或另一台设备没显示出选项卡。
+                        # 等待过久时不能让一条看不见的 approval 永久阻塞会话：
+                        # 新消息到达后自动取消过期等待，继续走下面的新规划/执行轮。
+                        if (ap_cp is not None and APPROVAL_STALE_SEC > 0
+                                and time.time() - float(ap_cp.updated_at_ms) / 1000.0
+                                > APPROVAL_STALE_SEC):
+                            try:
+                                await cp_mgr.cancel(
+                                    ap_cp, iteration=ap_cp.iteration,
+                                    messages=ap_cp.messages)
+                            except Exception:
+                                pass
+                            else:
                                 ap_cp = None
                         if ap_cp is not None:
                             ap = getattr(ap_cp, "approval", None) or {}

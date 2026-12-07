@@ -33,6 +33,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 ENV_URL = "REMOTION_URL"
 DEFAULT_URL = "http://remotion:8010"
@@ -126,6 +127,28 @@ def render_shot(*, code: str, cache_key: str, input_props: dict[str, Any],
         raise RemotionError(f"渲染失败：{j.get('error') or j}", status=status,
                             lint_errors=j.get("errors") or [])
     return j
+
+
+def render_progress(cache_key: str, *, base: str | None = None,
+                    timeout: int = 10) -> dict[str, Any]:
+    """读取一次 render-shot 的逐帧进度；任务尚未登记时返回 found=false。"""
+    _, j = _request(
+        "GET",
+        f"/render-progress?key={quote(str(cache_key), safe='')}",
+        base=base,
+        payload=None,
+        timeout=timeout,
+    )
+    return j if isinstance(j, dict) else {"ok": False, "found": False}
+
+
+def cancel_render(cache_key: str, *, base: str | None = None,
+                  timeout: int = 10) -> dict[str, Any]:
+    """请求 creation-remotion 取消指定 cache_key 的渲染与 ffmpeg 子进程。"""
+    _, j = _request(
+        "POST", "/render-cancel", base=base,
+        payload={"cache_key": str(cache_key)}, timeout=timeout)
+    return j if isinstance(j, dict) else {"ok": False, "found": False}
 
 
 def fetch_artifact(artifact: str, dest: Path, *, base: str | None = None,

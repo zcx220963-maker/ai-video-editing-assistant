@@ -22,6 +22,7 @@
  */
 import http from 'node:http';
 import fs from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync, execFile } from 'node:child_process';
@@ -58,7 +59,25 @@ const PORT = Number(process.env.PORT || 8010);
 // 无 GPU 的容器里实测：angle/egl/swiftshader 三档都拿不到 WebGL 上下文（three.js 镜
 // 直接 500），只有 swangle 画得出带光影的几何体。改这一档等于决定 3D 通道在不在。
 const GL = process.env.DG_GL || 'swangle';
-const BROWSER = process.env.DG_BROWSER || '/usr/bin/chromium';
+
+function defaultBrowser() {
+  const candidates = process.platform === 'win32'
+    ? [
+        path.join(process.env['ProgramFiles(x86)'] || '', 'Microsoft', 'Edge',
+                  'Application', 'msedge.exe'),
+        path.join(process.env.ProgramFiles || '', 'Microsoft', 'Edge',
+                  'Application', 'msedge.exe'),
+        path.join(process.env.ProgramFiles || '', 'Google', 'Chrome',
+                  'Application', 'chrome.exe'),
+        path.join(process.env['ProgramFiles(x86)'] || '', 'Google', 'Chrome',
+                  'Application', 'chrome.exe'),
+      ]
+    : ['/usr/bin/chromium', '/usr/bin/chromium-browser',
+       '/usr/bin/google-chrome'];
+  return candidates.find((p) => p && existsSync(p)) || candidates[0];
+}
+
+const BROWSER = process.env.DG_BROWSER || defaultBrowser();
 
 /** 三条回读通道的行首标记。**与 `src/tokens.ts` 的同名常量一起改**——写在这里而不是
  *  某个处理函数里，是因为 `/render-shot` 与 `/render-stills` 两个口都要认它们
@@ -102,12 +121,25 @@ async function loadRemotion() {
   if (remotionApi) return remotionApi;
   // 具名导出：这一版 @remotion/renderer 没有一个叫 renderer 的命名空间，
   // 解构 { renderer } 会得到 undefined，取它的方法时进程直接没了。
-  const [{ bundle }, { selectComposition, renderMedia, renderStill, openBrowser }] =
+  const [{ bundle }, {
+    selectComposition, renderMedia, renderStill, openBrowser, makeCancelSignal,
+  }] =
     await Promise.all([
       import('@remotion/bundler'),
       import('@remotion/renderer'),
     ]);
-  remotionApi = { bundle, selectComposition, renderMedia, renderStill, openBrowser };
+  const required = {
+    bundle, selectComposition, renderMedia, renderStill, openBrowser, makeCancelSignal,
+  };
+  const missing = Object.entries(required)
+    .filter(([, value]) => typeof value !== 'function')
+    .map(([name]) => name);
+  if (missing.length) {
+    throw new Error(`Remotion API 缺少必需导出：${missing.join(', ')}`);
+  }
+  remotionApi = {
+    ...required,
+  };
   return remotionApi;
 }
 
@@ -122,6 +154,27 @@ const serialize = (fn) => {
 /** 渲染限路闸：打包完的产物是独立目录，逐帧渲染可以多路并发。
  *  释放时把名额**直接交给**下一个等待者（不先减再加），避免两者之间被第三个插队超额。 */
 const RENDER_SLOTS = Math.max(1, Number(process.env.DG_RENDER_SLOTS || 4));
+// render-shot 是阻塞 HTTP，Python 侧通过这个短查询口拿到逐帧进度。
+// key 使用调用方传入的 cache_key：同一份代码/参数共享同一份进度，不额外发明任务 id。
+const renderProgress = new Map();
+const renderAborts = new Map();
+function reportRenderProgress(key, patch = {}) {
+  const row = {
+    ok: true,
+    found: true,
+    cache_key: key,
+    status: 'running',
+    rendered_frames: 0,
+    encoded_frames: 0,
+    progress: 0,
+    stitch_stage: '',
+    error: '',
+    updated_at: Date.now(),
+    ...patch,
+  };
+  renderProgress.set(key, row);
+  return row;
+}
 
 /** `delayRender` 的超时（毫秒）。Remotion 缺省 30 s，这里放到 3 min。
  *
@@ -640,8 +693,12 @@ async function renderShot(payload) {
   // 让一份 0.4 倍的片子占住成片档的键，下一次命中缓存就是在拿草稿冒充成片。
   const fileKey = draft ? `${key}.draft` : key;
   const outputLocation = path.join(OUT, `${fileKey}.mp4`);
+  const { selectComposition, renderMedia, makeCancelSignal } = await loadRemotion();
+  const cancelHandle = makeCancelSignal();
+  const renderControl = {cancel: cancelHandle.cancel, cancelled: false};
+  renderAborts.set(key, renderControl);
+  reportRenderProgress(key, { status: 'starting', progress: 0 });
 
-  const { selectComposition, renderMedia } = await loadRemotion();
   const { serveUrl, bundleMs } = await serialize(() => bundleShot(code));
   // 打包完之后的逐帧渲染按名额并发（见 RENDER_SLOTS）。
   await acquireSlot();
@@ -725,7 +782,17 @@ async function renderShot(payload) {
       overwrite: true,
       chromiumOptions: { gl: GL, headless: true },
       timeoutInMilliseconds: DELAY_TIMEOUT_MS,
+      cancelSignal: cancelHandle.cancelSignal,
       onBrowserLog,
+      onProgress: (p) => {
+        reportRenderProgress(key, {
+          status: 'rendering',
+          rendered_frames: Number(p?.renderedFrames ?? 0),
+          encoded_frames: Number(p?.encodedFrames ?? 0),
+          progress: Number(p?.progress ?? 0),
+          stitch_stage: String(p?.stitchStage ?? ''),
+        });
+      },
       // 调用方没给的仍吃 Remotion 默认（scale 1、png、crf 18、并发 min(8,核/2)）。
       ...(scale !== 1 ? { scale } : {}),
       ...(imageFormat ? { imageFormat, ...(jpegQuality !== null ? { jpegQuality } : {}) } : {}),
@@ -733,6 +800,17 @@ async function renderShot(payload) {
       ...(concurrency !== null ? { concurrency } : {}),
     });
   } catch (err) {
+    renderAborts.delete(key);
+    const cancelled = renderControl.cancelled;
+    reportRenderProgress(key, {
+      status: cancelled ? 'cancelled' : 'failed',
+      error: cancelled ? '渲染已取消' : String(err?.message ?? err).slice(0, 500),
+    });
+    if (cancelled) {
+      const cancelledError = new Error('渲染已取消');
+      cancelledError.status = 499;
+      throw cancelledError;
+    }
     const e = new Error(`Remotion 渲染失败：${err?.message?.slice(0, 300) ?? err}`);
     e.status = 500;
     throw e;
@@ -758,6 +836,14 @@ async function renderShot(payload) {
     per_frame_ms: frames ? Number((renderMs / frames).toFixed(1)) : null,
     slowest_frames: (renderResult?.slowestFrames ?? []).slice(0, 3),
   };
+  reportRenderProgress(key, {
+    status: 'done',
+    rendered_frames: frames,
+    encoded_frames: frames,
+    progress: 1,
+    stitch_stage: 'done',
+  });
+  renderAborts.delete(key);
   console.log(`[render] ${key} ${frames}帧 bundle=${bundleMs}ms select=${selectMs}ms render=${renderMs}ms ` +
     `每帧≈${timings.per_frame_ms}ms token=${tokens ? '有' : '无'} ` +
     `字段=${fieldsUsed ? `${(fieldsUsed.marks ?? []).length}处/${declaredFields.length}声明` : `无/${declaredFields.length}声明`} ` +
@@ -889,6 +975,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && url.pathname === '/healthz') {
       return send(res, 200, { ok: true, node: process.version, remotion: remotionVersion,
                               chromium: await chromiumVersion(), gl: GL,
+                              browser_exists: existsSync(BROWSER), cancel_signal: true,
                               ...(await versions()) });
     }
     // ---- 用户沉淀的模板：写入 / 列举 / 删除 / 单独 lint ----
@@ -1009,6 +1096,31 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { 'content-type': 'video/mp4', 'content-length': data.length });
       return res.end(data);
     }
+    if (req.method === 'GET' && url.pathname === '/render-progress') {
+      const key = String(url.searchParams.get('key') || '');
+      const row = renderProgress.get(key);
+      return send(res, 200, row || {
+        ok: true, found: false, cache_key: key, status: 'unknown', progress: 0,
+      });
+    }
+    if (req.method === 'POST' && url.pathname === '/render-cancel') {
+      const body = await readBody(req);
+      const key = String(body.cache_key ?? '');
+      const control = renderAborts.get(key);
+      if (!control) {
+        return send(res, 200, {
+          ok: true, found: false, cache_key: key, status: 'not_running',
+        });
+      }
+      control.cancelled = true;
+      control.cancel();
+      reportRenderProgress(key, {
+        status: 'cancelled', error: '渲染已取消', progress: 0,
+      });
+      return send(res, 200, {
+        ok: true, found: true, cache_key: key, status: 'cancelling',
+      });
+    }
     return send(res, 404, { ok: false, error: `未知路径 ${url.pathname}` });
   } catch (err) {
     return send(res, err.status ?? 500, {
@@ -1041,6 +1153,15 @@ process.on('uncaughtException', (err) => {
 });
 
 await fs.mkdir(OUT, { recursive: true });
-server.listen(PORT, () => {
-  console.log(`[remotion] listening :${PORT} gl=${GL} browser=${BROWSER}`);
-});
+try {
+  await loadRemotion();
+  if (!existsSync(BROWSER)) {
+    throw new Error(`浏览器可执行文件不存在：${BROWSER}`);
+  }
+  server.listen(PORT, () => {
+    console.log(`[remotion] listening :${PORT} gl=${GL} browser=${BROWSER}; preflight=ok`);
+  });
+} catch (err) {
+  console.error(`[remotion][startup] 自检失败，拒绝启动：${err?.stack ?? err}`);
+  process.exitCode = 1;
+}

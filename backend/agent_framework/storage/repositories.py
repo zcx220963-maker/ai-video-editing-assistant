@@ -801,6 +801,14 @@ class CheckpointsRepo(_Repo):
                    Cond("session_id", "eq", session_id)],
             order_by=["-updated_at_ms"])
 
+    async def list_stale_awaiting(self, cutoff_ms: int) -> list[dict[str, Any]]:
+        """全局等待确认里早于 cutoff 的行，启动清扫用。"""
+        return await self.db.select(
+            self.table,
+            where=[Cond("status", "eq", "awaiting_approval"),
+                   Cond("updated_at_ms", "lt", cutoff_ms)],
+            order_by=["updated_at_ms"])
+
     async def claim_recoverable(self, instance_id: str, lease_expires_at: Any,
                                 *, limit: int = 100) -> list[dict[str, Any]]:
         """原子认领可接手的 run：先「无主」，再「租约过期」。
@@ -1234,6 +1242,119 @@ class MemoriesRepo(_Repo):
     async def drop_category(self, user_id: str, category: str) -> int:
         return await self.db.delete(self.table, where={"user_id": user_id,
                                                        "category": category})
+
+
+class MemoryEventsRepo(_Repo):
+    """Memory v2 事件账本。
+
+    这里只负责可靠落账，不调用云模型、不连接 Graphiti。主流程即使没有安装
+    graphiti-core，也要能完整记录并查询待同步事件。
+    """
+
+    table = "memory_events"
+
+    async def record(self, row: Mapping[str, Any]) -> tuple[dict[str, Any], bool]:
+        """按 dedupe_key 幂等写入；返回 (库里的行, 是否本次新建)。"""
+        try:
+            got = await self.db.insert(self.table, dict(row))
+            return got, True
+        except IntegrityConflict:
+            rows = await self.db.select(
+                self.table, where={"dedupe_key": str(row.get("dedupe_key") or "")}, limit=1)
+            if rows:
+                return rows[0], False
+            raise
+
+    async def by_dedupe(self, dedupe_key: str) -> dict[str, Any] | None:
+        rows = await self.db.select(self.table, where={"dedupe_key": dedupe_key}, limit=1)
+        return rows[0] if rows else None
+
+    async def by_id(self, event_id: str, user_id: str) -> dict[str, Any] | None:
+        rows = await self.db.select(
+            self.table,
+            where=[Cond("id", "eq", event_id), Cond("user_id", "eq", user_id)],
+            limit=1,
+        )
+        return rows[0] if rows else None
+
+    async def requeue(self, event_id: str, user_id: str) -> dict[str, Any] | None:
+        rows = await self.db.update(
+            self.table,
+            {"graph_status": "pending", "error": "", "updated_at": _now()},
+            where=[Cond("id", "eq", event_id),
+                   Cond("user_id", "eq", user_id),
+                   Cond("graph_status", "eq", "error")],
+        )
+        return rows[0] if rows else None
+
+    async def recent(self, user_id: str, conversation_id: str = "", *,
+                     limit: int = 100) -> list[dict[str, Any]]:
+        where: Any = {"user_id": user_id}
+        if conversation_id:
+            where = [Cond("user_id", "eq", user_id),
+                     Cond("conversation_id", "eq", conversation_id)]
+        return await self.db.select(
+            self.table, where=where, order_by=["-created_at"], limit=limit)
+
+    async def release_stale(self, *, older_than_seconds: float = 300.0) -> int:
+        """把崩溃或强制关闭后遗留的 processing 行重新放回 pending。"""
+        cutoff = _now() - timedelta(seconds=max(1.0, float(older_than_seconds)))
+        rows = await self.db.update(
+            self.table,
+            {"graph_status": "pending", "updated_at": _now()},
+            where=[Cond("graph_status", "eq", "processing"),
+                   Cond("updated_at", "le", cutoff)],
+        )
+        return len(rows)
+
+    async def claim_pending(self, *, limit: int = 20,
+                            retry_delay_seconds: float = 0.0) -> list[dict[str, Any]]:
+        """原子领取待同步事件。
+
+        失败事件只会在退避窗口结束后重领。`claim()` 在 PG 使用 SKIP LOCKED，
+        避免多个 worker 同时抽取同一条 Episode。
+        """
+        now = _now()
+        limit = max(1, int(limit))
+        rows = await self.db.claim(
+            self.table,
+            {"graph_status": "processing", "updated_at": now},
+            where={"graph_status": "pending"},
+            order_by=["created_at", "id"],
+            limit=limit,
+        )
+        remaining = limit - len(rows)
+        if remaining <= 0:
+            return rows
+        cutoff = now - timedelta(seconds=max(0.0, float(retry_delay_seconds)))
+        retryable = await self.db.claim(
+            self.table,
+            {"graph_status": "processing", "updated_at": now},
+            where=[Cond("graph_status", "eq", "error"),
+                   Cond("updated_at", "le", cutoff)],
+            order_by=["updated_at", "created_at", "id"],
+            limit=remaining,
+        )
+        return rows + retryable
+
+    async def mark_done(self, event_id: str, episode_uuid: str) -> None:
+        await self.db.update(
+            self.table,
+            {"graph_status": "done", "graph_episode_uuid": episode_uuid,
+             "error": "", "updated_at": _now()},
+            where={"id": event_id},
+        )
+
+    async def mark_error(self, event_id: str, error: str) -> None:
+        await self.db.update(
+            self.table,
+            {"graph_status": "error", "error": str(error)[:1000],
+             "updated_at": _now()},
+            where={"id": event_id},
+        )
+
+    async def count(self, *, where: Any = None) -> int:
+        return await self.db.count(self.table, where=where)
 
 
 class SkillsRepo(_Repo):

@@ -183,6 +183,42 @@ def main() -> int:
     check(got == {"highlight_color": None} and not errs,
           "空串与 None 同义：面板上「跟随色板」那一枚送的就是它")
 
+    print("\n⑨ 文字库选择也要进入模型上下文")
+    context = mp.prompt_context(
+        {"caption_style": "film_line"},
+        labels={"caption_style": {"film_line": "整句电影感·下沿淡浮"}})
+    check("caption_style=film_line" in context
+          and "整句电影感·下沿淡浮" in context,
+          "选择值和中文标签都进入隐藏上下文")
+    check("不是待替换的正文" in context
+          and "不要回答“没有收到具体内容”" in context,
+          "明确告诉模型不要把样式选择误判成缺失的字幕正文")
+    check(mp.prompt_context({}) == "" and mp.prompt_context(None) == "",
+          "没有选择时不注入空上下文")
+    expanded = mp.expand_selection_reference(
+        "我选了一个文字帮我改成这个文字",
+        {"caption_style": "paper"},
+        labels={"caption_style": {"paper": "纸条底·画面下沿"}},
+    )
+    check("我选了一个文字" in expanded
+          and "resolved_text_preference_reference" in expanded
+          and "caption_style=paper" in expanded
+          and "纸条底·画面下沿" in expanded,
+          "引用选择时把样式直接展开到本轮用户消息，避免被大目录淹没")
+    check(mp.expand_selection_reference(
+        "把这一句字幕改成你好", {"caption_style": "paper"})
+        == "把这一句字幕改成你好",
+          "明确给出新字幕文案时不误触发样式选择引用")
+    confirmed = mp.expand_selection_reference(
+        "ok把字幕更改了",
+        {"caption_style": "on_picture"},
+        labels={"caption_style": {"on_picture": "画面内字幕"}},
+    )
+    check("resolved_text_preference_reference" in confirmed
+          and "caption_style=on_picture" in confirmed
+          and "不要再次索要正文" in confirmed,
+          "“OK，把字幕改了”按已选样式确认处理，而不是索要文案")
+
     print(f"\n{_checks - _fails}/{_checks} 通过")
     return 0 if _fails == 0 else 1
 

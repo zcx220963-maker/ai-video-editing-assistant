@@ -98,18 +98,24 @@ workspace_ttl_sec = 21600.0
 # ---------------------------------------------------------------------------
 # [capabilities]：真实节点的外部能力与剪辑参数
 # 这里只写环境变量名，绝不写值。视觉理解默认与主 LLM 同源（DeepSeek 的
-# deepseek-flash 实测能吃 image_url）——**一个 key 用到底**，不必再注册第二家服务商。
-# key 的来路按优先级：页面「设置」（PG app_secrets，按用户）→ vl_key_env 指的变量 →
-# 主 LLM 的 key 源；understand_clips 每轮解析一次后显式传给 vision()，所以改完不用重启。
+# deepseek-flash 实测能吃 image_url），但可以使用独立 Key 隔离限流与额度。
+# key 的来路按优先级：VLM 页面配置 → vl_key_env 指的变量 → 主 LLM 的 key 源；
+# understand_clips 每轮解析一次后显式传给 vision()，所以改完不用重启。
 # 网络能力（VL/TTS）失败时节点走降级路径，不阻断整链出片。
 # ---------------------------------------------------------------------------
 [capabilities]
 vl_base = "https://api.deepseek.com"
 vl_model = "deepseek-flash"      # 需支持 image_url；deepseek-v4-pro 不支持（实测丢图）
-vl_key_env = "OPENAI_API_KEY"    # 第二层回落；前端配过 key 时这一项用不上
+vl_key_env = "DEEPSEEK_VL_API_KEY"  # 视觉专用 Key；留空则回落主模型 Key
 vl_max_tokens = 1024             # 思考型模型：预算太小 content 会空（256 实测稳定空返回）
 vl_thinking = false              # 默认关思考：逐镜一次请求，实测快约 2 倍、省约 4 倍输出 token
-asr_model = "small"        # faster-whisper 权重（本地 GPU）
+asr_provider = "siliconflow"  # siliconflow 优先，失败回落 local
+asr_cloud_base = "https://api.siliconflow.cn/v1"
+asr_cloud_model = "XingChenAGI/XingChenASR-V3.2-Ultra"
+asr_cloud_key_env = "SILICONFLOW_API_KEY"
+asr_cloud_language = "zh"
+asr_fallback_local = true
+asr_model = "small"        # 本地 faster-whisper 权重（云 ASR 失败时回落）
 asr_device = "auto"        # auto→cuda，失败回落 cpu+int8
 # 单次外部能力调用上限（ASR/文案 LLM/TTS）：卡死的第三方超时降级，不冻住整条链
 provider_timeout_sec = 180.0

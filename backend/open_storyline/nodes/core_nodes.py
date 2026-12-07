@@ -362,6 +362,7 @@ class AsrNode(StoryNode):
     async def process(self, state, inputs):
         warnings: list[str] = []
         pcaps = self.providers.caps
+        asr_key, asr_source = await self.providers.resolve_asr_key(state.user_id)
 
         async def _process_one(clip):
             if not clip.get("has_audio"):
@@ -394,9 +395,14 @@ class AsrNode(StoryNode):
                     f"{clip['id']}: 音频 {audio_dur:.0f}s，ASR 预算已夹到 "
                     f"{asr_timeout:.0f}s（传输上限 {_tool_timeout:.0f}s）；超长音频建议先分段。")
             try:
+                if str(pcaps.asr_provider or "local").lower() == "local":
+                    asr_call = asyncio.to_thread(self.providers.transcribe, wav)
+                else:
+                    asr_call = asyncio.to_thread(
+                        self.providers.transcribe, wav,
+                        api_key=asr_key, key_source=asr_source)
                 segs = await self._capped(
-                    asyncio.to_thread(self.providers.transcribe, wav),
-                    timeout=asr_timeout)
+                    asr_call, timeout=asr_timeout)
             except (ProviderError, TimeoutError) as e:
                 return [], [f"{clip['id']}: ASR 降级 {type(e).__name__}: {str(e)[:120]}"]
             clip_segs = [{"clip": clip["id"], "text": s["text"],

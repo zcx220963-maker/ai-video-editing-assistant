@@ -294,6 +294,8 @@ async def _render_media_views(storage: Storage, qa: Any,
             "media_url": await storage.objects.presign_get(key),
             "title": p.get("title") or "",
             "duration": p.get("duration"),
+            "film_id": p.get("film_id") or "",
+            "voice_failed_shots": list(p.get("voice_failed_shots") or []),
             # 版本号认对象键里那一段（片段里存的那一份只作兜底）
             "artifact_id": _render_version(key) or p.get("artifact_id"),
             # 刷新重放也要说得出「这一版能选着改」——判据与当轮 WS 帧同一份
@@ -419,6 +421,11 @@ _TOOL_CATEGORIES = {
     "plan_timeline_ai_transition": "剪辑工具", "render_video": "剪辑工具",
     "read_node_history": "剪辑工具", "render_status": "剪辑工具",
     "preview_voice": "剪辑工具", "preview_caption": "剪辑工具",
+    "make_short_video": "视频创作", "reshoot_shot": "视频创作",
+    "voice_short_film": "视频创作",
+    "set_film_bgm": "视频创作",
+    "read_short_film": "视频创作", "list_short_films": "视频创作",
+    "export_film_project": "视频创作",
     "write_file": "文件工具", "read_file": "文件工具", "edit_file": "文件工具", "grep": "文件工具",
     # `run` 跟文件工具同组：它们共用同一个会话工作区，界面上连着看才读得懂
     # 「先把技能文件落地，再在它目录里跑」这条动线。
@@ -426,6 +433,7 @@ _TOOL_CATEGORIES = {
     "fetch_url": "联网工具", "web_search": "联网工具", "fetch_media": "联网工具",
     "spawn_subagent": "子助手", "load_skill": "技能管理",
     "update_memory": "记忆", "read_memory": "记忆",
+    "recall_graph_memory": "记忆",
     "send_message": "团队协作", "read_inbox": "团队协作",
     "plan_editing_team": "团队协作", "list_tasks": "团队协作", "claim_task": "团队协作",
     "complete_task": "团队协作", "team_status": "团队协作", "start_subagent": "团队协作",
@@ -876,6 +884,7 @@ def create_app(
     quota_limit: int = 0,                  # 启动参数层：页面/env 都没填时的回落上限
     quota_window: int = 86400,             # 同上，窗口秒数
     entry_mode: str = "auto",              # 消息默认入口（auto 直接执行 / plan 先出计划卡）
+    graph_memory: Any | None = None,        # Memory v2：HTTP 快线与观测接口共用
 ) -> FastAPI:
     consumer = SessionConsumer(agent, mq, topic=topic, default_entry=entry_mode)
     # 每实例唯一消费组（R2）：固定组在多副本下会让同一帧只到一个实例，
@@ -1030,11 +1039,58 @@ def create_app(
     # 设计见 `docs/设计-简洁视频Agent-2026-10-24.md`：它不接 MQ、不用 Session、
     # 不进 DAG，因为它一次请求 = 一次任务，没有"下一句话"。
     from . import simple_api
-    simple_api.register(app, storage=storage, auth=auth)
+    simple_api.register(
+        app, storage=storage, auth=auth, graph_memory=graph_memory)
 
     @app.get("/health")
     async def health() -> dict[str, str]:
         return {"status": "ok"}
+
+    @app.get("/media/memory/{bucket}/{key:path}")
+    async def memory_media(bucket: str, key: str, request: Request) -> Response:
+        """Serve in-memory dev objects over HTTP so browser media cards can play.
+
+        Production MinIO uses presigned URLs. This route exists only for the
+        explicitly non-persistent memory backend and never exposes PG/MinIO data.
+        """
+        if storage.backend != "memory" or bucket != storage.objects.bucket:
+            raise HTTPException(404, "对象不存在")
+        info = await storage.objects.head(key)
+        if info is None:
+            raise HTTPException(404, "对象不存在")
+        total = max(0, int(info.bytes))
+        start, end = 0, max(0, total - 1)
+        status = 200
+        headers = {
+            "Accept-Ranges": "bytes",
+            "Cache-Control": "no-store",
+        }
+        raw_range = request.headers.get("range", "").strip()
+        match = re.fullmatch(r"bytes=(\d*)-(\d*)", raw_range)
+        if match:
+            left, right = match.groups()
+            if left:
+                start = int(left)
+                end = int(right) if right else total - 1
+            elif right:
+                length = int(right)
+                start = max(0, total - length)
+            if start >= total or start > end:
+                return Response(
+                    status_code=416,
+                    headers={"Content-Range": f"bytes */{total}"},
+                )
+            end = min(end, total - 1)
+            status = 206
+            headers["Content-Range"] = f"bytes {start}-{end}/{total}"
+        body = b"".join([
+            chunk async for chunk in storage.objects.get_stream(
+                key, start=start, end=None if status == 200 else end)
+        ])
+        headers["Content-Length"] = str(len(body))
+        media_type = info.content_type or mimetypes.guess_type(key)[0] or "application/octet-stream"
+        return Response(content=body, status_code=status,
+                        media_type=media_type, headers=headers)
 
     @app.get("/tools")
     async def list_tools(user_id: str = Depends(auth.http_user_id)) -> dict[str, Any]:
@@ -1917,7 +1973,10 @@ def create_app(
     @app.post("/runs/{run_id}/cancel")
     async def run_cancel(run_id: str,
                          user_id: str = Depends(auth.http_user_id)) -> dict[str, Any]:
-        """停止一条正在跑的执行：停在最近一致点，之后由「继续」接上。
+        """停止一条正在跑或正在等待确认的执行。
+
+        运行中：停在最近一致点，之后由「继续」接上。
+        等待确认：直接取消这轮审批，避免一个看不见的选项卡永久阻塞同会话新消息。
 
         三条口径：
         1. **不投 MQ**。同会话是串行的（`SessionDispatcher` 一条 session 一个 actor），
@@ -1930,7 +1989,25 @@ def create_app(
            这一帧只表示「已收到，正在停」，真正的终态由随后的 `answer` 帧给。
         """
         row = await _owned_run_row(run_id, user_id)
-        if str(row.get("status") or "") != STATUS_RUNNING:
+        status = str(row.get("status") or "")
+        if status == STATUS_AWAITING_APPROVAL:
+            cp_mgr = agent.runner.checkpoint
+            cp = await cp_mgr.load(run_id) if cp_mgr is not None else None
+            if cp is None:
+                raise HTTPException(404, f"没有这个执行记录：{run_id}")
+            await cp_mgr.cancel(
+                cp, iteration=cp.iteration, messages=cp.messages)
+            sid = str(row["session_id"])
+            await mq.publish(OUTBOUND_TOPIC, sid, {
+                "type": "cancelled", "session_id": sid, "run_id": run_id,
+                "status": "cancelled",
+            })
+            await mq.publish(OUTBOUND_TOPIC, sid, {
+                "type": "answer", "session_id": sid, "run_id": run_id,
+                "answer": "已取消等待确认，可以发送新消息。",
+            })
+            return {"ok": True, "run_id": run_id, "status": "cancelled"}
+        if status != STATUS_RUNNING:
             raise HTTPException(
                 409, f"执行 {run_id} 当前不在运行中（可能已经结束），没有可停止的任务。")
         cancel_mod.request(run_id)
@@ -2623,6 +2700,75 @@ def create_app(
         """模型配置现状（密钥掩码 + 生效来源 + 模型地址）。"""
         return await _settings_view(user_id)
 
+    @app.get("/memory/v2/status")
+    async def memory_v2_status(
+        user_id: str = Depends(auth.http_user_id),
+    ) -> dict[str, Any]:
+        """Memory v2 运行状态与当前用户的账本计数。"""
+        svc = getattr(app.state, "graph_memory", None)
+        if svc is None:
+            return {"mode": "off", "enabled": False}
+        out = dict(svc.status())
+        counts: dict[str, int] = {}
+        for status in ("pending", "processing", "done", "error"):
+            counts[status] = await storage.memory_events.count(
+                where=[Cond("user_id", "eq", user_id),
+                       Cond("graph_status", "eq", status)])
+        out["events"] = counts
+        return out
+
+    @app.post("/memory/v2/check")
+    async def memory_v2_check(
+        user_id: str = Depends(auth.http_user_id),
+    ) -> dict[str, Any]:
+        """主动检查抽取模型、Embedding 与 FalkorDB 连通性。"""
+        svc = getattr(app.state, "graph_memory", None)
+        if svc is None:
+            return {"ok": False, "reason": "graph_memory_not_configured"}
+        return await svc.check_connectivity()
+
+    @app.get("/memory/v2/events")
+    async def memory_v2_events(
+        conversation_id: str = "",
+        limit: int = 100,
+        user_id: str = Depends(auth.http_user_id),
+    ) -> dict[str, Any]:
+        """只读查看当前用户、可选当前影片的 Memory v2 事件。"""
+        rows = await storage.memory_events.recent(
+            user_id, conversation_id=conversation_id,
+            limit=max(1, min(int(limit or 100), 500)),
+        )
+        return {"events": rows}
+
+    @app.get("/memory/v2/events/{event_id}")
+    async def memory_v2_event(
+        event_id: str,
+        user_id: str = Depends(auth.http_user_id),
+    ) -> dict[str, Any]:
+        """单条 Memory v2 事件详情，包含同步状态与错误。"""
+        row = await storage.memory_events.by_id(event_id, user_id)
+        if row is None:
+            raise HTTPException(404, "没有这条记忆事件")
+        return {"event": row}
+
+    @app.post("/memory/v2/events/{event_id}/retry")
+    async def memory_v2_event_retry(
+        event_id: str,
+        user_id: str = Depends(auth.http_user_id),
+    ) -> dict[str, Any]:
+        """把当前用户的失败事件重新放回 pending。"""
+        svc = getattr(app.state, "graph_memory", None)
+        if svc is None or not getattr(svc, "enabled", False):
+            raise HTTPException(409, "Memory v2 当前未启用")
+        row = await storage.memory_events.requeue(event_id, user_id)
+        if row is None:
+            current = await storage.memory_events.by_id(event_id, user_id)
+            if current is None:
+                raise HTTPException(404, "没有这条记忆事件")
+            raise HTTPException(
+                409, f"只有 error 状态可手动重试，当前为 {current.get('graph_status')}")
+        return {"ok": True, "event": row}
+
     # ---- 记忆（可视化查看 / 编辑 / 删除）----
     #
     # 为什么要有这三只接口：记忆此前**只**由 Agent 通过 update_memory / read_memory
@@ -2947,6 +3093,43 @@ def create_app(
     # `/settings/image` 与 `/settings/image/test`（出图后端五件套与自检）2026-10-16
     # 删了：出图这条路已从产品里拿掉，图形片的画面由模型逐镜写代码画。
 
+    @app.get("/films/{film_id}/voice")
+    async def film_voice_status(
+        film_id: str,
+        user_id: str = Depends(auth.http_user_id),
+    ) -> dict[str, Any]:
+        """逐镜配音清单：哪几镜失败、音色与语速是什么。"""
+        from . import voice_retry
+
+        try:
+            return voice_retry.status(film_id)
+        except FileNotFoundError as exc:
+            raise HTTPException(404, str(exc))
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+
+    @app.post("/films/{film_id}/voice/retry")
+    async def film_voice_retry(
+        film_id: str,
+        user_id: str = Depends(auth.http_user_id),
+    ) -> dict[str, Any]:
+        """只重配失败镜，替换音轨并发布一条新的成片播放链接。"""
+        from . import voice_retry
+
+        try:
+            return await voice_retry.retry_failed(
+                film_id, storage=storage, user_id=user_id)
+        except FileNotFoundError as exc:
+            raise HTTPException(404, str(exc))
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        except RuntimeError as exc:
+            raise HTTPException(409, str(exc))
+        except Exception as exc:  # noqa: BLE001 - 对外只回可理解的阶段错误
+            logger.exception("配音失败镜重试失败：%s", film_id)
+            raise HTTPException(
+                500, f"重配失败：{type(exc).__name__}: {exc}")
+
     @app.websocket("/ws/{conversation_id}")
     async def ws_endpoint(websocket: WebSocket, conversation_id: str) -> None:
         """会话窗口长连接：注册进 Connection Manager，接收 OutBound 回投的流式结果。
@@ -3055,25 +3238,36 @@ def create_app(
         reg = getattr(getattr(agent, "runner", agent), "registry", None)
         if reg is None or "render_video" not in reg:
             raise HTTPException(503, "渲染工具不可用")
+        gateway = getattr(agent, "system_tool_gateway", None)
+        if gateway is None:
+            raise HTTPException(503, "系统渲染 Gateway 不可用")
         artifact_id = str(uuid.uuid4())[:8]
         try:
             try:
                 wait_sec = float(body.get("wait_sec", 0) or 0)
             except (TypeError, ValueError):
                 wait_sec = 0.0
-            raw = await reg.execute("render_video", {
-                "timeline": timeline,
-                "user_id": user_id,
-                "conversation_id": conv_id,
-                "artifact_id": artifact_id,
-                "wait_sec": wait_sec,
-                "dry_run": bool(body.get("dry_run", False)),
-            })
+            raw = await gateway.execute(
+                "render_video",
+                {
+                    "timeline": timeline,
+                    "user_id": user_id,
+                    "conversation_id": conv_id,
+                    "artifact_id": artifact_id,
+                    "wait_sec": wait_sec,
+                    "dry_run": bool(body.get("dry_run", False)),
+                },
+                user_id=user_id,
+                conversation_id=conv_id or "__render_direct__",
+            )
         except Exception as e:
             raise HTTPException(500, f"渲染失败：{e}") from e
         if is_tool_error(raw):
             raise HTTPException(500, str(raw))
         result = json.loads(raw) if isinstance(raw, str) else raw
+        receipt = getattr(raw, "receipt", None)
+        if receipt is not None and isinstance(result, dict):
+            result["gateway_receipt"] = receipt.to_json()
         return result
 
     @app.get("/render_status")
@@ -3085,10 +3279,31 @@ def create_app(
         作用域按调用者身份找回（与 Storyline 侧一致），所以别人会话里的渲染任务
         在这里查不到——传错 artifact_id 与无权访问是同一个 404，不区分。
         """
+        gateway = getattr(agent, "system_tool_gateway", None)
+        receipt = None
+        if gateway is not None:
+            try:
+                raw = await gateway.execute(
+                    "render_status",
+                    {
+                        "artifact_id": artifact_id,
+                        "user_id": user_id,
+                        "conversation_id": conv_id,
+                    },
+                    user_id=user_id,
+                    conversation_id=conv_id or "__render_status__",
+                )
+            except Exception as exc:  # noqa: BLE001
+                raise HTTPException(502, f"渲染状态查询失败：{exc}") from exc
+            if is_tool_error(raw):
+                raise HTTPException(500, str(raw))
+            receipt = getattr(raw, "receipt", None)
         sid = storyline_session_id(user_id, conv_id)
         view = await storage.render_view(sid, artifact_id)
         if view is None:
             raise HTTPException(404, "没有这个渲染任务")
+        if receipt is not None:
+            view = {**view, "gateway_receipt": receipt.to_json()}
         return view
 
     @app.get("/latest_timeline")
@@ -3268,11 +3483,16 @@ def create_app(
         ``rate`` 不传就用剪辑服务端配置里的默认语速——试听回答的是「这个音色什么味道」，
         语速是个次要维度，面板上改了语速才会带过来。
         """
-        reg = getattr(getattr(agent, "runner", agent), "registry", None)
-        if reg is None or "preview_voice" not in reg:
+        gateway = getattr(agent, "b3_preview_gateway", None)
+        if gateway is None:
             raise HTTPException(503, "剪辑服务还没连上，暂时试听不了")
         try:
-            raw = await reg.execute("preview_voice", {"voice": voice, "rate": rate})
+            raw = await gateway.execute(
+                "preview_voice",
+                {"voice": voice, "rate": rate},
+                user_id=user_id,
+                conversation_id="__preview__",
+            )
         except Exception as e:  # noqa: BLE001 - 注册表已把节点异常包成 ToolError
             raise HTTPException(502, f"试听合成失败：{e}") from e
         if is_tool_error(raw):
@@ -3284,8 +3504,12 @@ def create_app(
         key = ref_key(got.get("ref"))
         if key is None:
             raise HTTPException(502, "试听回执里没有可用的音频引用")
-        return {"url": await storage.objects.presign_get(key),
-                "voice": got.get("voice", voice), "rate": got.get("rate", rate)}
+        receipt = getattr(raw, "receipt", None)
+        out = {"url": await storage.objects.presign_get(key),
+               "voice": got.get("voice", voice), "rate": got.get("rate", rate)}
+        if receipt is not None:
+            out["gateway_receipt"] = receipt.to_json()
+        return out
 
     @app.get("/motion/caption-preview")
     async def motion_caption_preview(palette: str = "",
@@ -3306,14 +3530,19 @@ def create_app(
         就是另一张图，不会取到上一枚颜色渲出来的那张。选哪套色板只影响这一张样张，
         成片里每一镜跟着它自己的色板走——面板上那句话不是客套，是这一层的事实。
         """
-        reg = getattr(getattr(agent, "runner", agent), "registry", None)
-        if reg is None or "preview_caption" not in reg:
+        gateway = getattr(agent, "b3_preview_gateway", None)
+        if gateway is None:
             raise HTTPException(503, "剪辑服务还没连上，暂时渲不了样式样张")
         try:
-            raw = await reg.execute("preview_caption", {"palette": palette,
-                                                        "caption_style": caption,
-                                                        "highlight_style": highlight,
-                                                        "highlight_color": color})
+            raw = await gateway.execute(
+                "preview_caption",
+                {"palette": palette,
+                 "caption_style": caption,
+                 "highlight_style": highlight,
+                 "highlight_color": color},
+                user_id=user_id,
+                conversation_id="__preview__",
+            )
         except Exception as e:  # noqa: BLE001 - 注册表已把节点异常包成 ToolError
             raise HTTPException(502, f"样式样张渲染失败：{e}") from e
         if is_tool_error(raw):
@@ -3331,7 +3560,11 @@ def create_app(
                            "url": await storage.objects.presign_get(key)})
         if not stills:
             raise HTTPException(502, "样张回执里没有可用的图片引用")
-        return {"palette": got.get("palette", palette), "stills": stills}
+        receipt = getattr(raw, "receipt", None)
+        out = {"palette": got.get("palette", palette), "stills": stills}
+        if receipt is not None:
+            out["gateway_receipt"] = receipt.to_json()
+        return out
 
     @app.get("/convs/{conversation_id}/prefs")
     async def conv_prefs(conversation_id: str,
@@ -3396,6 +3629,9 @@ def create_app(
         reg = getattr(getattr(agent, "runner", agent), "registry", None)
         if reg is None or node not in reg:
             raise HTTPException(503, "局部改工具不可用")
+        gateway = getattr(agent, "system_tool_gateway", None)
+        if gateway is None:
+            raise HTTPException(503, "局部改系统 Gateway 不可用")
         conv_id = body.get("conv_id", "")
         try:
             wait_sec = float(body.get("wait_sec", 0) or 0)
@@ -3413,13 +3649,22 @@ def create_app(
             if body.get(k) is not None:
                 args[k] = body[k]
         try:
-            raw = await reg.execute(node, args)
+            raw = await gateway.execute(
+                node,
+                args,
+                user_id=user_id,
+                conversation_id=conv_id or "__patch__",
+            )
         except Exception as e:  # noqa: BLE001 - 注册表已把节点异常包成 ToolError，走到这只剩装配故障
             raise HTTPException(500, f"局部改失败：{e}") from e
         if is_tool_error(raw):
             # 回执正文本身就是一份「哪一格改成什么」的清单，原样透出，不另编文案。
             raise HTTPException(500, str(raw))
-        return json.loads(raw) if isinstance(raw, str) else raw
+        result = json.loads(raw) if isinstance(raw, str) else raw
+        receipt = getattr(raw, "receipt", None)
+        if receipt is not None and isinstance(result, dict):
+            result["gateway_receipt"] = receipt.to_json()
+        return result
 
     @app.post("/motion/patch")
     async def motion_patch(request: Request,

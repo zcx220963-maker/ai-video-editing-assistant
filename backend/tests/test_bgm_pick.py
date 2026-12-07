@@ -27,7 +27,7 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from agent_framework import bgm  # noqa: E402
-from open_storyline.simple import mix  # noqa: E402
+from open_storyline.simple import bgmloop, mix  # noqa: E402
 from open_storyline.simple.ffmpeg import duration  # noqa: E402
 
 _CHECKS = 0
@@ -173,13 +173,47 @@ def main() -> int:
         mix.run = orig
         td4.cleanup()
     graph = seen[0] if seen else ""
-    check("normalize=0" in graph,
-          "`amix` 显式 normalize=0（缺省 1 会把旁白除 2，听起来就是「声音小」）")
+    check("normalize=0" not in graph and "amix=" in graph and "volume=2" in graph,
+          "旧版 ffmpeg 兼容 amix 后补 volume=2，旁白不会被永久压低 6 dB")
     check("sidechaincompress" in graph, "有侧链闪避：旁白一响音乐自动让路")
     check("afade=t=in" in graph and "afade=t=out" in graph,
           "首尾淡入淡出（否则循环接缝会有一声「咔」）")
     check("atrim=0:90.000" in graph, "铺满到整片长度")
     check("stream_loop" in graph, "短曲循环铺满")
+
+    print("\n④-a 并发曲目隔离：不同歌不能写同一个循环缓存")
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        a = root / "a.mp3"
+        b = root / "b.mp3"
+        a.write_bytes(b"a" * 1024)
+        b.write_bytes(b"b" * 1024)
+        work = root / "loop"
+        seen: list[str] = []
+        orig_duration, orig_run, orig_atomic = (
+            bgmloop.duration, bgmloop.run, bgmloop.run_atomic)
+        bgmloop.duration = lambda _path: 90.0
+
+        def fake_run(args: list[str], **_kwargs: Any) -> None:
+            Path(args[-1]).write_bytes(b"blend")
+
+        def fake_atomic(args: list[str], dst: Path, **_kwargs: Any) -> None:
+            seen.append(dst.name)
+            Path(dst).write_bytes(b"loop" * 2048)
+
+        bgmloop.run = fake_run
+        bgmloop.run_atomic = fake_atomic
+        try:
+            out_a = bgmloop.seamless_loop(a, work)
+            out_b = bgmloop.seamless_loop(b, work)
+            cached_a = bgmloop.seamless_loop(a, work)
+        finally:
+            bgmloop.duration, bgmloop.run, bgmloop.run_atomic = (
+                orig_duration, orig_run, orig_atomic)
+        check(out_a.name != out_b.name,
+              f"两首不同的歌各用自己的循环缓存：{out_a.name} / {out_b.name}")
+        check(cached_a == out_a and len(seen) == 2,
+              "同一首歌第二次直接复用，不重复做无缝处理")
 
     print("\n④-b 没有旁白：配乐照样铺，但不做侧链（2026-10-28 修）")
     # 原来配乐只在"有旁白"的分支里被调用，于是 voice=false + 点名配乐出的是无声片。

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""短视频工具链的**装配**测试：四个工具装得上、参数对、工程能往返、B 链真的摘了。
+"""短视频工具链的**装配**测试：六个工具装得上、参数对、工程能往返、B 链真的摘了。
 
 不调模型、不渲染。功能由 `tools/smoke_tools_e2e.py` 真机跑（约 6 次调用）。
 
@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import sys
 import tempfile
@@ -17,7 +18,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from agent_framework.tool import ToolRegistry  # noqa: E402
 from agent_framework.tools.short_video import (  # noqa: E402
-    MIN_SEC, MAX_SEC, _clamp_seconds, register_short_video_tools)
+    MIN_SEC, MAX_SEC, ReadShortFilmTool, _clamp_seconds,
+    register_short_video_tools)
 from open_storyline.simple import edit, film, kernel, project  # noqa: E402
 
 _CHECKS = 0
@@ -42,8 +44,10 @@ def main() -> int:
     reg = ToolRegistry()
     register_short_video_tools(reg, storage=None)
     check(reg.tool_names == ["make_short_video", "reshoot_shot",
-                             "export_film_project", "list_short_films"],
-          f"注册表里正好这四个（{reg.tool_names}）")
+                             "export_film_project", "set_film_bgm",
+                             "voice_short_film", "read_short_film",
+                             "list_short_films"],
+          f"注册表里正好这七个（{reg.tool_names}）")
     defs = {d["function"]["name"]: d["function"] for d in reg.get_definitions()}
     check(set(defs["make_short_video"]["parameters"]["properties"])
           == {"prompt", "seconds", "aspect", "style", "render", "voice", "bgm", "scenes"},
@@ -57,11 +61,23 @@ def main() -> int:
           "note 不必填（用户没说改什么时也要能改）")
     check(defs["list_short_films"]["parameters"]["properties"] == {},
           "list_short_films 无参数")
+    check(defs["read_short_film"]["parameters"]["required"] == ["film_id"],
+          "read_short_film 必须给准确 film_id")
+    check(defs["voice_short_film"]["parameters"]["required"] == ["film_id"],
+          "voice_short_film 按已有工程加旁白")
+    check(set(defs["set_film_bgm"]["parameters"]["properties"])
+          == {"film_id", "bgm", "start_sec", "play_sec", "preserve_voice"},
+          "set_film_bgm 可指定音频、截取起点、时长并保留已有旁白")
 
     print("\n② 工具属性：只读的那件能并发，会写的那两件不能")
     check(reg.get("list_short_films").read_only, "list_short_films 声明只读")
     check(reg.get("list_short_films").concurrency_safe, "只读 → 可与别的调用同批")
-    for name in ("make_short_video", "reshoot_shot"):
+    check(reg.get("read_short_film").read_only
+          and reg.get("read_short_film").concurrency_safe,
+          "read_short_film 只读，可与片单/检索同批")
+    check(not reg.get("voice_short_film").read_only,
+          "voice_short_film 会写新音轨/成片，不伪装成只读")
+    for name in ("make_short_video", "reshoot_shot", "set_film_bgm"):
         t = reg.get(name)
         check(not t.read_only and not t.concurrency_safe,
               f"{name} 会写状态且未声明读写集 → 独占一批")
@@ -75,9 +91,19 @@ def main() -> int:
     check("不要用 make_short_video 重做整条" in rs,
           "reshoot_shot 明确禁止「重做整条」")
     check("原样" in rs, "note 要求填用户原话（不翻译成术语）")
+    check("read_short_film" in defs["list_short_films"]["description"]
+          and "read_node_history" in defs["list_short_films"]["description"],
+          "片单明确指向 read_short_film，并禁止用 read_node_history 读历史工程")
+    voice_desc = defs["voice_short_film"]["description"]
+    check("画面不重渲染" in voice_desc and "write_short_shots" in voice_desc,
+          "已有片配音明确走音轨替换，禁止重做分镜")
+    bgm_desc = defs["set_film_bgm"]["description"]
+    check("画面不重渲染" in bgm_desc and "只要音乐" in bgm_desc,
+          "★ 纯 BGM 有独立工具路由，不再拿配音工具冒充")
 
-    print("\n④ 秒数夹紧：8~60，非法值退回 30")
+    print("\n④ 秒数夹紧：3~240，非法值退回 30")
     check(_clamp_seconds(12) == 12 and _clamp_seconds(30) == 30, "正常值原样")
+    check(_clamp_seconds(5) == 5, "★ 用户要 5 秒就保留 5 秒，不偷偷抬到 8 秒")
     check(_clamp_seconds(2) == MIN_SEC, f"太短抬到 {MIN_SEC}")
     check(_clamp_seconds(999) == MAX_SEC, f"太长压到 {MAX_SEC}（内核物理上限）")
     check(_clamp_seconds("胡说") == 30 and _clamp_seconds(None) == 30, "非法值退回 30")
@@ -89,12 +115,14 @@ def main() -> int:
     # `film.safe_scene`（动效那套兜底）随旧路径一起删了；叙事兜底还在，
     # 而且它才是现在唯一的兜底，用它造一个合法的 body 来跑工程往返。
     from open_storyline.simple.scene import safe_story_scene
-    body = safe_story_scene({"text": "测试字幕"}, index=0)
+    body = safe_story_scene({"text": "测试字幕"}, index=0) + \
+        "\nconst _caption = '测试字幕';"
     try:
         code, tl = film.assemble([body, body], [3.0, 3.0], ["slide"])
         fid = project.new_id()
         project.save(fid, code=code, prompt="冒烟", seconds=6.0, aspect="portrait",
-                     fps=30, plan={"title": "冒烟片", "scenes": [{}, {}]},
+                     fps=30, plan={"title": "冒烟片", "shots": [
+                         {"text": "测试字幕"}, {"text": "测试字幕"}]},
                      secs=[3.0, 3.0], kinds=["slide"], bodies=[body, body],
                      audit={}, coverage={}, calls=2)
         doc = project.load(fid)
@@ -106,8 +134,18 @@ def main() -> int:
         check((project.dir_of(fid) / "s01.tsx").exists()
               and (project.dir_of(fid) / "s02.tsx").exists(),
               "每镜单独一份 s01.tsx / s02.tsx（人能直接读改）")
+        check(doc.get("subtitles") == [
+            {"shot": 1, "text": "测试字幕", "sec": 3.0},
+            {"shot": 2, "text": "测试字幕", "sec": 3.0},
+        ], "工程保存时固化逐镜字幕副本，不依赖未来分镜内部结构")
         project.update(fid, mp4_url="http://x/y.mp4")
         check(project.load(fid)["mp4_url"] == "http://x/y.mp4", "update 只改指定字段")
+        read_back = json.loads(asyncio.run(ReadShortFilmTool().execute(fid)))
+        check(read_back["ok"] and [x["text"] for x in read_back["shot_texts"]]
+              == ["测试字幕", "测试字幕"],
+              "read_short_film 按工程读取逐镜字幕，不依赖当前 run 的 Store")
+        check(not read_back["unverified_in_code"],
+              "读取字幕时同时校验文字确实存在于 film.tsx")
         rows = project.list_recent()
         check(rows and rows[0]["id"] == fid and rows[0]["shots"] == 2,
               f"list_recent 能看到（{rows[0]['id'] if rows else '空'}）")
@@ -115,7 +153,6 @@ def main() -> int:
               "list_recent 不读 bodies（列表要快）")
 
         print("\n⑥ 改一镜的入参校验在调模型之前")
-        import asyncio
         try:
             asyncio.run(edit.reshoot(doc, 9, note="x"))
             check(False, "镜号越界没有拦下")
@@ -130,6 +167,7 @@ def main() -> int:
           "make_short_video 一小时（180 秒片子：生成 10 分钟 + 渲染 30 分钟）")
     check(T.get("render_short_film") == 3600.0, "render_short_film 只重渲，3600s")
     check(T.get("reshoot_shot") == 900.0, "reshoot_shot 只改一镜，900s")
+    check(T.get("set_film_bgm") == 900.0, "set_film_bgm 只换音轨，900s")
 
     print("\n⑧ B 链真的摘了：两份白名单都不再有那三个名字，且两份仍逐项相同")
     import tomllib
@@ -150,8 +188,6 @@ def main() -> int:
           "口播那条链（render_video）仍在——摘的是图形科普那三个，不是全部")
 
     print("\n⑨ 重渲回执带播放卡片契约（media_url + video），前端才渲染得出来")
-    import asyncio
-
     from agent_framework.hooks import _find_media
     from agent_framework.tools import short_video as sv
 
@@ -199,6 +235,86 @@ def main() -> int:
         sv.kernel.render = real_render      # type: ignore[assignment]
         sv.deliver.publish = real_publish   # type: ignore[assignment]
         kernel.out_dir = real_out2          # type: ignore[assignment]
+
+    print("\n⑩ make_short_video 把内部阶段接到进度 Hook，渲染终态不丢")
+    tmp3 = Path(tempfile.mkdtemp(prefix="film-progress-"))
+    real_out3 = kernel.out_dir
+    real_make = sv.film.make_film
+    real_render_publish = sv.pipeline.render_and_publish
+    real_emit = sv.emit_video_progress
+    progress_events: list[dict] = []
+    seen_callback: dict = {}
+
+    async def fake_make(prompt, *, on_stage=None, **kwargs):  # noqa: ANN001
+        seen_callback["set"] = callable(on_stage)
+        on_stage("plan", 0, 0)
+        on_stage("scenes", 1, 1)
+        on_stage("audit", 1, 1)
+        return {
+            "code": "<Film />",
+            "plan": {
+                "title": "进度测试",
+                "tone": "#0a0c14",
+                "shots": [{"sec": 3.0, "text": "一镜"}],
+                "scenes": [{"text": "一镜"}],
+            },
+            "shots": 1,
+            "secs": [3.0],
+            "total_sec": 3.0,
+            "transitions": ["cut"],
+            "bodies": ["<Shot />"],
+            "calls": 1,
+            "coverage": {},
+            "audit": {"ratio": 1.0, "defects": [], "concerns": [], "bad": []},
+            "voice": {},
+            "variety": 1,
+        }
+
+    async def fake_render_publish(film_id, **kwargs):  # noqa: ANN001
+        cb = kwargs.get("on_stage")
+        if cb:
+            cb("render", 3, 10)
+            cb("mux", 0, 1)
+            cb("mux", 1, 1)
+            cb("upload", 0, 1)
+            cb("upload", 1, 1)
+        return {
+            "mp4_url": "https://minio.local/renders/progress.mp4?sig=1",
+            "object_key": "renders/progress.mp4",
+            "duration": 3.0,
+            "size_mb": 0.1,
+            "voice": "none",
+            "render_ms": 123,
+        }
+
+    async def fake_emit(**kwargs):  # noqa: ANN001
+        progress_events.append(dict(kwargs))
+
+    kernel.out_dir = lambda: tmp3          # type: ignore[assignment]
+    sv.film.make_film = fake_make          # type: ignore[assignment]
+    sv.pipeline.render_and_publish = fake_render_publish  # type: ignore[assignment]
+    sv.emit_video_progress = fake_emit     # type: ignore[assignment]
+    try:
+        out = json.loads(asyncio.run(sv.MakeShortVideoTool(
+            storage=None, graph_memory=None).execute(
+                prompt="测试阶段进度", seconds=8, render=True, voice=False)))
+        check(out.get("ok") is True and seen_callback.get("set") is True,
+              "工具把 on_stage 传给媒体管线")
+        stages = [e["stage"] for e in progress_events]
+        check(stages[:3] == ["plan", "scenes", "audit"],
+              f"分镜、写镜、质检阶段按顺序回投：{stages}")
+        check(stages.count("render") == 2
+              and stages.index("render") < stages.index("render", stages.index("render") + 1),
+              "渲染开始与逐帧进度各发一帧")
+        check("mux" in stages and stages[-1] == "done",
+              "合音轨、上传与最终完成阶段按序回投")
+        check(out.get("media_url", "").endswith("sig=1"),
+              "进度接线不影响最终成片回执")
+    finally:
+        sv.film.make_film = real_make                       # type: ignore[assignment]
+        sv.pipeline.render_and_publish = real_render_publish  # type: ignore[assignment]
+        sv.emit_video_progress = real_emit                  # type: ignore[assignment]
+        kernel.out_dir = real_out3                          # type: ignore[assignment]
 
     print(f"\n{_CHECKS - _FAILS}/{_CHECKS} 通过")
     return 0 if _FAILS == 0 else 1

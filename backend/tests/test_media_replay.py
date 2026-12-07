@@ -129,6 +129,7 @@ async def _capture_real_shaped(storage, user_id: str, conv_id: str) -> dict:
         "output": {"video": f"renders/{user_id}_{conv_id}/A9.mp4",
                    "media_url": "memory://creation-assets/x?ttl=3600",
                    "duration": 2.5, "width": 640, "height": 360, "title": "带产物名的成片",
+                   "film_id": "20261203-1200-a9a9", "voice_failed_shots": [3],
                    "evidence": [
                        {"claim": "成片真实存在：2.5s / 640x360 / 含音轨", "level": "byte",
                         "label": "量过字节", "status": "verified", "proof": "ffprobe"},
@@ -153,6 +154,32 @@ async def _capture_real_shaped(storage, user_id: str, conv_id: str) -> dict:
         user_id, conv_id, "assistant", content="好了",
         qa={"parts": [{"type": "answer", "content": "好了"}]})
     return {"row": row, "published": [p for _t, p in mq.published if p.get("type") == "media"]}
+
+
+async def _capture_immediate_persist(storage, user_id: str, conv_id: str) -> dict:
+    """媒体卡在工具成功时立即落库，不等待最终 answer。"""
+    await storage.conversations.ensure(user_id, conv_id)
+    packed = {
+        "node": "render_video", "artifact_id": "NOW",
+        "output": {"video": f"renders/{user_id}/{conv_id}/NOW.mp4",
+                   "media_url": "memory://creation-assets/now",
+                   "duration": 3.2, "title": "即时成片", "hitmap": False},
+    }
+    async def chunks():
+        yield b"FAKE-MP4-BYTES"
+    await storage.objects.put(packed["output"]["video"], chunks(),
+                              content_type="video/mp4")
+    mq = _RecorderMQ()
+    ctx = AgentHookContext(
+        session=Session(user_id=user_id, conversation_id=conv_id),
+        messages=[{"role": "tool", "tool_call_id": "t-now",
+                   "name": "render_video",
+                   "content": json.dumps(packed, ensure_ascii=False)}],
+        extras={"run_id": "r-now"},
+    )
+    await MediaCardHook(mq, storage=storage).after_execute_tools(ctx)
+    return {"history": await storage.messages.history(user_id, conv_id),
+            "published": mq.published}
 
 
 def main() -> None:
@@ -195,6 +222,9 @@ def main() -> None:
             check(rmp.get("artifact_id") == "A9" and rmp.get("duration") == 2.5
                   and rmp.get("title") == "带产物名的成片",
                   f"真节点 packed 形状的 artifact_id/时长/标题被完整记录：{rmp}")
+            check(rmp.get("film_id") == "20261203-1200-a9a9"
+                  and rmp.get("voice_failed_shots") == [3],
+                  "媒体卡持久化影片 id 与失败镜号，刷新后仍能给出重配入口")
             # 证据分级：当轮帧、持久片段、历史重放三条路都得带上同一本账
             rframe = cap["published"][0] if cap["published"] else {}
             check([e["claim"] for e in rframe.get("evidence") or []] ==
@@ -208,8 +238,24 @@ def main() -> None:
             check((rcard.get("evidence") or [{}])[0].get("verified") is True
                   and (rcard.get("evidence") or [{}, {}])[1].get("verified") is False,
                   f"历史重放的卡片带出账本，verified/未验一目了然：{rcard.get('evidence')}")
+            check(rcard.get("film_id") == "20261203-1200-a9a9"
+                  and rcard.get("voice_failed_shots") == [3],
+                  "历史重放保留配音失败镜的可操作信息")
             check(set((rcard.get("evidence") or [{}])[0]) == {"claim", "label", "verified"},
                   "卡片只取三样（主张/级别/验没验），proof 那种长文本不进持久片段")
+
+            # 成片成功即落库：即使进程在 answer 前被 kill，刷新仍能看到媒体卡。
+            immediate = asyncio.run(_capture_immediate_persist(storage, uid, "c_now"))
+            now_rows = immediate["history"]
+            now_media = [
+                p for r in now_rows for p in ((r.get("qa") or {}).get("parts") or [])
+                if isinstance(p, dict) and p.get("type") == "media"
+            ]
+            check(len(now_rows) == 1 and len(now_media) == 1,
+                  "成片成功后立即持久化媒体卡，不等待最终 answer")
+            check(now_media[0].get("video_object_key") ==
+                  f"renders/{uid}/c_now/NOW.mp4",
+                  "即时落库仍保存稳定对象键")
 
             # ---- ② 历史端点把持久链接重放成可播卡（与 WS media 帧同形）----
             got = client.get("/convs/cmr/messages", headers=hdr)

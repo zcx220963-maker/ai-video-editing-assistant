@@ -98,6 +98,9 @@ def case_detector() -> None:
     # 同一类将来小句也不能被「方案写成正文要用户回复」那道判据误伤
     for text in ["计划卡在上面，你确认后我就开工。", "你点选确认后我再开始跑剪辑。"]:
         check(not looks_like_plan_invite(text), f"不拦（方案邀请）：{text[:26]}…")
+    check(not looks_like_plan_invite(
+        "比如「做一条讲老式打字机的 60 秒片子，要暗房那种质感」，我会自己挑流程。"),
+        "不把『打字机』误判成要求用户打字确认方案")
     check(looks_like_plan_invite("确认这个方案就回复我，我立刻开始跑。"),
           "拦（方案邀请）：仍是索取打字，没被中和规则放过")
 

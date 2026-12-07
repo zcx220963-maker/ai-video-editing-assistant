@@ -1,4 +1,4 @@
-﻿# 上线存储层的本地依赖：PostgreSQL 16（元数据）+ MinIO（媒体字节）。
+# 上线存储层的本地依赖：PostgreSQL 16（元数据）+ MinIO（媒体字节）。
 # 起停：docker compose up -d / docker compose down
 # 凭证是本机开发用的默认值；.env 里可覆盖，生产请用部署平台的密钥注入。
 # name 必须显式给出：项目目录名含非 ASCII 字符时 compose 无法从路径推导项目名。
@@ -9,7 +9,7 @@ services:
     container_name: creation-pg
     environment:
       POSTGRES_USER: ${PG_USER:-creation}
-      POSTGRES_PASSWORD: ${PG_PASSWORD:-creation_dev_pw}
+      POSTGRES_PASSWORD: ${PG_PASSWORD:-change-me}
       POSTGRES_DB: ${PG_DB:-creation}
     ports:
       - "127.0.0.1:5432:5432"   # 只绑本机:公网部署不暴露数据库
@@ -28,8 +28,8 @@ services:
     container_name: creation-minio
     command: server /data --console-address ":9001"
     environment:
-      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:-creationdev}
-      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:-creation_dev_pw_8chars}
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:-creation-admin}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:-change-me-minio-secret}
     ports:
       - "127.0.0.1:9000:9000"
       - "127.0.0.1:9001:9001"
@@ -55,6 +55,23 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
+
+  # Memory v2 本地图数据库。默认不启动；启用 Graphiti 时加 --profile memory。
+  memory-graph:
+    image: ${FALKORDB_IMAGE:-falkordb/falkordb:v4.22.5}
+    container_name: creation-memory-graph
+    ports:
+      - "127.0.0.1:6380:6379"
+    environment:
+      FALKORDB_ARGS: ${FALKORDB_ARGS:-MAX_QUEUED_QUERIES 256 TIMEOUT 1000}
+    volumes:
+      - memorygraphdata:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    profiles: ["memory"]
 
 
   # 生产 MQ（R1）。单节点 KRaft，无 ZooKeeper。
@@ -111,15 +128,15 @@ services:
       MAX_CONCURRENT_SESSIONS: ${MAX_CONCURRENT_SESSIONS:-32}
       # OutBound 消费组的实例名（R2）。多副本时每个实例必须不同。
       INSTANCE_ID: ${INSTANCE_ID:-app-1}
-      PG_DSN: postgresql://${PG_USER:-creation}:${PG_PASSWORD:-creation_dev_pw}@postgres:5432/${PG_DB:-creation}
+      PG_DSN: "${PG_DSN:-postgresql://creation:change-me@postgres:5432/creation}"
       MINIO_ENDPOINT: minio:9000
       # 直链签名用浏览器解析得到的地址：容器里的 minio:9000 宿主看不见，而 presigned URL
       # 的签名含 Host（事后替换主机名 = 403）。compose 已把 9000 发布在宿主回环，
       # 所以本机默认 127.0.0.1:9000；从别的机器访问页面时，在 .env 里改成本机 LAN IP:9000。
       MINIO_PUBLIC_ENDPOINT: ${MINIO_PUBLIC_ENDPOINT:-127.0.0.1:9000}
       MINIO_PUBLIC_SECURE: "0"
-      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-creationdev}
-      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-creation_dev_pw_8chars}
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-creation-admin}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-change-me-minio-secret}
       MINIO_SECURE: "0"
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       JWT_SECRET: ${JWT_SECRET:-}
@@ -280,6 +297,7 @@ volumes:
   pgdata:
   miniodata:
   kafkadata:        # Kafka KRaft 日志与 topic 数据
+  memorygraphdata:  # Memory v2 / Graphiti 本地图谱
   template-store:   # 用户沉淀的模板源码缓存（真相在 PG）
   whisper-cache:   # faster-whisper 模型缓存(容器化部署时,首次下载持久化)
   caddy-data:      # Caddy 证书与配置

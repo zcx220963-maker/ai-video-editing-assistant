@@ -17,6 +17,14 @@ function rid(n = 8) {
   return Math.random().toString(36).slice(2, 2 + n);
 }
 
+function playableMediaUrl(url) {
+  const value = String(url || "");
+  if (value.startsWith("memory://")) {
+    return "/media/memory/" + value.slice("memory://".length).replace(/\?.*$/, "");
+  }
+  return value;
+}
+
 // 轻量 markdown：只解析 **加粗**，逐段渲染（不用 v-html，避免注入）。
 function segs(text) {
   const parts = [];
@@ -118,9 +126,11 @@ function freshConv() {
 
 const convs = ref([]);
 const active = ref("");
+let convLoadEpoch = 0;       // 新建会话后，晚到的 /convs 响应不得把 active 抢回旧会话
 
 // 会话列表与历史都从服务端读：换浏览器 / 清缓存，只要 token 还在就接得上。
 async function loadConvs() {
+  const epoch = convLoadEpoch;
   let list = [];
   let failed = "";
   try {
@@ -134,8 +144,18 @@ async function loadConvs() {
   } catch (e) {
     failed = e.message;
   }
+  if (epoch !== convLoadEpoch) {
+    // 用户在列表请求返回前已经点了“新对话”：保留新会话与当前 active，
+    // 只把晚到的服务器会话按 id 合并进来。
+    const have = new Set(convs.value.map((c) => c.id));
+    convs.value.push(...list.filter((c) => !have.has(c.id)));
+    return;
+  }
   convs.value = list.length ? list : [freshConv()];
-  await openConv(convs.value[0].id);
+  const wanted = new URLSearchParams(location.search).get("conv");
+  const target = (wanted && convs.value.find((c) => c.id === wanted))
+    ? wanted : convs.value[0].id;
+  await openConv(target);
   if (failed) {
     msgs(active.value).push({ role: "assistant", text: "会话列表没读出来：" + failed, state: "error" });
   }
@@ -162,9 +182,11 @@ async function loadHistory(cid, force) {
       for (const card of (m.media || [])) {
         list.push({
           role: "assistant", kind: "media", state: "done",
-          text: card.title || "成片已渲染", url: card.media_url, duration: card.duration,
+          text: card.title || "成片已渲染",
+          url: playableMediaUrl(card.media_url), duration: card.duration,
           evidence: card.evidence || [],
           artifactId: card.artifact_id, hitmap: !!card.hitmap,
+          filmId: card.film_id || "", voiceFailed: card.voice_failed_shots || [],
         });
         hasMedia = true;
       }
@@ -237,37 +259,22 @@ async function checkActiveRun(cid) {
     // （reloadAfterReconnect → checkActiveRun），于是用户选到一半、
     // 连接一断一重，卡片就被重建、已选全丢——真机反馈正是
     // 「用户还没选完就跳另一个卡片，还要用户去找」。
-    // 所以这里只认「这个 run + 这道题」还没弹过才弹：
-    // 同一 run 的同一个 ask 再进来一律跳过，把选择留在用户手上。
+    // 同一条 approval 每次重连都可能重放；由 approvalBubble 按 run_id 复用气泡，
+    // questionCard 再按当前打开的题去重，不能用一个跨重连的“已弹过”集合。
     if (j.run.status === "awaiting_approval" && j.run.approval) {
       if (cid !== active.value) return;
       const ap = j.run.approval;
       const rid = String(ap.run_id || j.run.run_id || "");
       const title = String((ap.ask && ap.ask.title) || ap.reason || "");
-      const sig = `${rid}\u0000${title}`;
       busy[cid] = j.run.run_id;
 
-      // 这条路径**只负责"冷启动时把卡补回来"**（首次进会话 / 整页刷新）。
-      // 去重规则两条：
-      //  · 这道题已经补弹过 → 不再补（否则 WS 每次重连都会重建一次卡）；
-      //  · 或者正开着一张同签名的卡（用户还没提交）→ 更不能重建。
-      //
-      // 为什么不去重会出事：questionCard 是单例，openQuestionCard 每次都整体重建
-      // （answers/customAnswers 清空）。这条路径在 **WS 每次重连**时都跑
-      // （reloadAfterReconnect → checkActiveRun），于是用户选到一半、连接一断一重，
-      // 卡片就被重建、已选全丢——真机反馈正是
-      // 「用户还没选完就跳另一个卡片，还要用户去找」。
-      //
-      // 新题不会因此漏弹：新题是一条**新的**签名，WS 与这条路径都会放行；
-      // 两条路径共用同一套签名（run_id + 标题），所以谁先弹都不会互相打架。
-      // 用户答完时 `decideApproval` 会清掉这个集合，换一版后被重新问到仍弹得出。
-      const seen = askedCards[cid] || new Set();
+      // 只按「当前是否已经开着同一道题」去重。不能再用跨重连的 seen 集合：
+      // 用户点过「稍后再说」或页面状态丢过一次后，旧 seen 会让等待中的审批
+      // 永远不再显示，而服务端仍在用 awaiting_approval 阻塞所有新消息。
       const same = questionCard.value
         && String(questionCard.value.run_id || "") === rid
         && String(questionCard.value.pages?.[0]?.title || "") === title;
-      if (same || seen.has(sig)) return;
-      seen.add(sig);
-      askedCards[cid] = seen;
+      if (same) return;
       approvalBubble(cid, {
         run_id: ap.run_id || j.run.run_id,
         reason: ap.reason || "",
@@ -277,6 +284,62 @@ async function checkActiveRun(cid) {
       });
     }
   } catch (_) { /* 查不到不影响正常使用 */ }
+}
+
+// WebSocket 审批帧是一次性事件；页面短暂断线、切会话或浏览器丢帧时，服务端仍会
+// 持久化 awaiting_approval，但前端可能永远没有 questionCard。这里定时做一次
+// **只读审批对账**：只补 awaiting_approval，不处理 running，不打断正在执行的 run。
+let approvalSyncBusy = false;
+let approvalSyncTimer = null;
+
+function approvalKey(ap) {
+  const calls = Array.isArray(ap?.calls) ? ap.calls : [];
+  const callIds = calls.map((c) => String(c?.id || c?.name || "")).join(",");
+  return [
+    String(ap?.run_id || ""),
+    callIds,
+    String(ap?.ask?.title || ap?.reason || ""),
+  ].join("|");
+}
+
+async function syncActiveApproval(cid) {
+  if (!cid || cid !== active.value || approvalSyncBusy) return;
+  if (loginView.value || !token.value || !userId.value) return;
+  if (document.visibilityState !== "visible") return;
+  if (questionCard.value?.submitting) return;
+  approvalSyncBusy = true;
+  try {
+    const r = await fetch(
+      `/convs/${encodeURIComponent(cid)}/runs/active`,
+      { headers: authHeaders(), cache: "no-store" },
+    );
+    if (!r.ok) return;
+    const j = await r.json();
+    const run = j.run;
+    if (!run || run.status !== "awaiting_approval" || !run.approval) return;
+    const ap = run.approval;
+    const key = approvalKey({ ...ap, run_id: ap.run_id || run.run_id });
+    const openKey = questionCard.value?.approval
+      ? approvalKey({
+          ...questionCard.value.approval,
+          run_id: questionCard.value.run_id
+            || questionCard.value.approval.run_id || "",
+        })
+      : "";
+    if (key === openKey) return;
+    busy[cid] = run.run_id;
+    approvalBubble(cid, {
+      run_id: ap.run_id || run.run_id,
+      reason: ap.reason || "",
+      calls: ap.calls || [],
+      fallback_options: ap.fallback_options || [],
+      ask: ap.ask || undefined,
+    });
+  } catch (_) {
+    /* 审批对账是增益，网络失败不改变现有任务状态 */
+  } finally {
+    approvalSyncBusy = false;
+  }
 }
 
 // 冷启动兜底之二：上一个任务**停在半路**时，界面上得有一个能点的东西。
@@ -358,7 +421,6 @@ const stopping = reactive({});   // convId -> 已点「停止」，正在收尾�
 const streamCur = {};        // convId -> 当前流式气泡
 // convId -> 已经弹过的那道题签名。见 checkActiveRun 的说明：
 // 它是「不要因为一次重连就把用户选到一半的卡片重建掉」的那道闸。
-const askedCards = reactive({});
 const connected = reactive({});
 const draft = ref("");
 // 输入框跟着内容长高：换行的长句不用挤在一条横线里，到 240px 封顶后再内部滚动。
@@ -1070,6 +1132,7 @@ function startResize(ev) {
 watch(activePanel, (p) => { drawerW.value = drawerWOf(p); });
 const libraryItems = ref([]);
 const loadingLibrary = ref(false);
+const libraryUploadMsg = ref("");
 const libSelected = reactive({});   // material_id -> true
 const deletingLib = ref(false);
 // 四个库同一种形状：左边一列文件夹（类型 / 来源 / 维度），右边是这个文件夹里的东西。
@@ -1829,7 +1892,7 @@ async function renderDirect() {
       if (done.status === "failed") throw new Error(done.error || "渲染失败");
       view = done;
     }
-    editingTimeline.value.video_url = view.media_url;
+    editingTimeline.value.video_url = playableMediaUrl(view.media_url);
     editingTimeline.value.duration_sec = view.duration;
     await saveTimeline();
     renderProgress.value = view;
@@ -2996,11 +3059,38 @@ const planModal = ref(null);
 
 // 「选区改」编辑器：只在成片卡带命中表时才开（图形科普片那条路的产物才有这张表）。
 const motionEditor = ref(null);
+const voiceRetryBusy = ref({});
+const voiceRetryMsg = ref({});
 function openMotionEditor(card) {
   if (!card || !card.hitmap || !card.artifactId) return;
   motionEditor.value = card;
 }
 function closeMotionEditor() { motionEditor.value = null; }
+async function retryVoiceCard(card) {
+  const filmId = card?.filmId;
+  if (!filmId || voiceRetryBusy.value[filmId]) return;
+  voiceRetryBusy.value = { ...voiceRetryBusy.value, [filmId]: true };
+  voiceRetryMsg.value = { ...voiceRetryMsg.value, [filmId]: "正在重配失败镜并替换音轨…" };
+  try {
+    await ensureIdentity();
+    const r = await fetch(`/films/${encodeURIComponent(filmId)}/voice/retry`, {
+      method: "POST", headers: authHeaders(),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.detail || ("HTTP " + r.status));
+    if (j.media_url) card.url = playableMediaUrl(j.media_url);
+    if (j.duration) card.duration = j.duration;
+    card.voiceFailed = j.failed_shots || [];
+    voiceRetryMsg.value = {
+      ...voiceRetryMsg.value,
+      [filmId]: j.changed ? "已替换音轨，播放器已切到新成片。" : (j.message || "没有需要重配的镜头。"),
+    };
+  } catch (e) {
+    voiceRetryMsg.value = { ...voiceRetryMsg.value, [filmId]: "重配失败：" + e.message };
+  } finally {
+    voiceRetryBusy.value = { ...voiceRetryBusy.value, [filmId]: false };
+  }
+}
 // 局部改出来的新版本也是一张成片卡：推进消息流，刷新后由 /convs/{id}/messages 重放接手续。
 function onMotionPatched(p) {
   const cid = active.value;
@@ -3267,10 +3357,61 @@ function qPrev() {
 }
 
 function qClose() {
-  // 收起弹窗不等于放弃：挂起状态在服务端，刷新或重连后会重新弹出来
+  // 审批卡代表服务端正在 await_approval；只清前端会让新消息一直被挡。
+  // 「关闭」在这里必须真的取消等待，不能留下一个看不见的锁。
+  if (questionCard.value && questionCard.value.approval) {
+    void qCancelApproval();
+    return;
+  }
   questionCard.value = null;
   // 这张是被别的卡顶掉后一直等着的？用户主动关掉当前这张，就把它还回来。
   restoreParkedCard();
+}
+
+async function qCancelApproval() {
+  const c = questionCard.value;
+  if (!c || !c.approval || c.submitting) return;
+  const runId = String(c.run_id || c.approval.run_id || "");
+  if (!runId) {
+    c.error = "没有可取消的 run_id";
+    return;
+  }
+  c.submitting = true;
+  c.error = "";
+  try {
+    await ensureIdentity();
+    const r = await fetch(`/runs/${encodeURIComponent(runId)}/cancel`, {
+      method: "POST", headers: authHeaders(),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.detail || ("HTTP " + r.status));
+    const cid = active.value;
+    if (c.approval) {
+      c.approval.state = "dismissed";
+      c.approval.decision = "cancelled";
+      c.approval.decision_label = "取消等待";
+    }
+    if (cid) {
+      const entry = [...msgs(cid)].reverse().find((m) => (
+        m.kind === "approval" && m.card && m.card.run_id === runId
+      ));
+      if (entry) {
+        entry.state = "done";
+        entry.card.state = "dismissed";
+        entry.card.decision = "cancelled";
+        entry.card.decision_label = "取消等待";
+      }
+      busy[cid] = null;
+      stopping[cid] = false;
+    }
+    questionCard.value = null;
+    restoreParkedCard();
+    scrollDown();
+  } catch (e) {
+    c.error = String(e && e.message ? e.message : e);
+  } finally {
+    c.submitting = false;
+  }
 }
 
 function qFullscreen() {
@@ -3392,6 +3533,21 @@ function approvalBubble(cid, src) {
     error: "",
   };
   const list = msgs(cid);
+  const existing = [...list].reverse().find((m) => (
+    m.kind === "approval" && m.card && card.run_id
+    && m.card.run_id === card.run_id && m.card.state !== "decided"
+  ));
+  if (existing) {
+    existing.text = card.reason;
+    existing.state = "waiting";
+    existing.card.calls = card.calls;
+    existing.card.reason = card.reason;
+    existing.card.fallback_options = card.fallback_options;
+    existing.card.error = "";
+    existing.card.state = "asking";
+    askQuestionCard(src, existing.card.run_id, src.run_id);
+    return existing;
+  }
   // text 不能省：消息列表的模板没有 kind==='approval' 的专门分支，这条会落到默认
   // 的富文本分支，而那个解析器读 undefined.length 会抛 TypeError，
   // 一抛就把整条消息流的这次更新中断掉（表现：挂起气泡根本不出现）。
@@ -3439,7 +3595,6 @@ async function decideApproval(card, decision, answers) {
     }
     // 清掉这个会话的「已补弹」标记：答完之后同一道题若被重新问到（换一版/重试），
     // 冷启动兜底还要能把它补出来，不能被上面的去重挡住。
-    delete askedCards[cid];
     msgs(cid).push({ role: "user", text: detail || label, state: "done", attachments: [] });
     busy[cid] = j.run_id || card.run_id || null;
     scrollDown();
@@ -3671,10 +3826,33 @@ const RENDER_STAGE_TEXT = {
   queued: "排队中", preparing: "准备素材", compositing: "合成画面",
   rendering: "渲染画面", encoding: "编码输出", mixing: "混音",
   subtitle: "上字幕", done: "已完成", failed: "失败",
+  plan: "生成分镜", voice: "校验旁白", scenes: "逐镜写画面",
+  audit: "逐镜质检", audio: "合成音轨", render: "渲染成片",
+  mux: "合成音轨", upload: "上传成片", preview: "预览已生成",
+  plan_failed: "分镜生成失败", voice_failed: "旁白校验失败",
+  scenes_failed: "画面生成失败", audit_failed: "质检失败",
+  render_failed: "渲染失败", preview_failed: "预览生成失败",
 };
 
 function renderStageText(v) {
   return RENDER_STAGE_TEXT[v.stage] || RENDER_STAGE_TEXT[v.status] || "渲染中";
+}
+
+const VIDEO_PROGRESS_RANGES = {
+  plan: [0, 8], voice: [8, 18], scenes: [18, 70], audit: [70, 84],
+  audio: [84, 88], render: [88, 96], mux: [96, 98], upload: [98, 100],
+};
+
+function videoProgressPercent(p) {
+  const stage = String(p.stage || "").replace(/_failed$/, "");
+  const range = VIDEO_PROGRESS_RANGES[stage];
+  const done = Number(p.done);
+  const total = Number(p.total);
+  if (range && total > 0 && Number.isFinite(done)) {
+    const ratio = Math.max(0, Math.min(1, done / total));
+    return Math.round((range[0] + (range[1] - range[0]) * ratio) * 10) / 10;
+  }
+  return Number(p.percent) || 0;
 }
 
 function isRenderPoll(name) {
@@ -3723,15 +3901,19 @@ function touchRender(cid, v) {
   if (!bar) {
     msgs(cid).push({
       role: "assistant", kind: "render", state: "running",
-      artifact_id: v.artifact_id || "", percent: 0, stage: "", error: "", polling: false,
+      artifact_id: v.artifact_id || "", percent: 0, stage: "",
+      message: "", error: "", polling: false,
     });
     const list = msgs(cid);
     bar = list[list.length - 1];
     scrollDown();
   }
   if (v.artifact_id && !bar.artifact_id) bar.artifact_id = v.artifact_id;
+  if (v.message !== undefined) bar.message = v.message;
   if (v.status === "done") {
-    bar.state = "done"; bar.percent = 100; bar.stage = "done";
+    bar.state = "done"; bar.percent = 100;
+    if (v.stage) bar.stage = v.stage;
+    else if (bar.stage !== "preview") bar.stage = "done";
     return bar;
   }
   if (v.status === "failed") {
@@ -3839,6 +4021,9 @@ function onFrame(cid, p) {
     // 把按钮收成「正在停」。终态那句话与「继续」按钮都等随后的 answer 帧——
     // 在这里就清 busy 会让用户以为已经停了，接着发的新消息反而排在还没停的那条后面。
     if (busy[cid] && p.run_id && p.run_id !== busy[cid]) return;
+    closeRenderBar(cid, {
+      state: "error", stage: "failed", error: "任务已停止",
+    });
     stopping[cid] = true;
   } else if (p.type === "media") {
     // 成片回投：MediaCardHook 从 render_video 工具结果捕获 media_url → 播放卡片
@@ -3847,14 +4032,34 @@ function onFrame(cid, p) {
     msgs(cid).push({
       role: "assistant", kind: "media", state: "done",
       text: p.title || "成片已渲染",
-      url: p.media_url, duration: p.duration, evidence: p.evidence || [],
+      url: playableMediaUrl(p.media_url), duration: p.duration, evidence: p.evidence || [],
       // 「选区改」的开关：判据从产物里带出来（只有图形科普片那条路的终态带命中表），
       // 不由前端猜——按钮摆上去点了却 404，等于骗用户这一版能选着改。
       artifactId: p.artifact_id, hitmap: !!p.hitmap,
+      filmId: p.film_id || "", voiceFailed: p.voice_failed_shots || [],
     });
     scrollDown();
     if (cid === active.value) {
       activePanel.value = 'timeline';
+    }
+  } else if (p.type === "video_progress") {
+    // 短视频工具内部的阶段回调：分镜、写镜、质检、音频、渲染都走同一条进度条。
+    if (busy[cid] && p.run_id && p.run_id !== busy[cid]) return;
+    const stage = String(p.stage || "");
+    const failed = p.failed === true || stage === "failed" || stage.endsWith("_failed");
+    if (failed) {
+      touchRender(cid, {
+        status: "failed", stage, error: p.message || "短片生成失败",
+      });
+    } else if (stage === "preview" || stage === "done") {
+      touchRender(cid, {
+        status: "done", stage, percent: 100, message: p.message || "",
+      });
+    } else {
+      touchRender(cid, {
+        status: "running", stage, percent: videoProgressPercent(p),
+        message: p.message || "",
+      });
     }
   } else if (p.type === "tool_call") {
     if (busy[cid] && p.run_id && p.run_id !== busy[cid]) return;
@@ -3943,23 +4148,9 @@ function onFrame(cid, p) {
     // HITL 审批：撞上需人工确认的工具，弹审批卡等用户批准/拒绝
     if (cid !== active.value) return;
     if (busy[cid] && p.run_id && p.run_id !== busy[cid]) return;
-    // **按题去重**——这就是「同一道题弹好几次」的成因。
-    //
-    // 服务端每次挂起只发一帧审批（已核对库里的链：每道题只问一次），
-    // 但这条帧会进会话缓冲，**每次重连都带 ``replayed: true`` 重放一次**
-    // （见 connection_manager 的缓冲说明）。上面只对 ``answer`` 帧做了去重，
-    // 审批帧漏了，于是重连一次就再弹一次同一道题。
-    //
-    // 判据是「这个 run + 这道题」的签名。**不看 replayed 也去重**：
-    // 后端每道题只问一次，所以同一签名再进来必然是重放——统一拦掉更稳，
-    // 也顺带挡住任何重复投递。用户答完时 `decideApproval` 会清这个集合，
-    // 所以「换一版后同一道题被重新问到」仍然弹得出来。
-    const apSig = `${String(p.run_id || "")}\u0000${
-      String((p.ask && p.ask.title) || p.reason || "")}`;
-    const seenAp = askedCards[cid] || new Set();
-    if (seenAp.has(apSig)) return;
-    seenAp.add(apSig);
-    askedCards[cid] = seenAp;
+    // approvalBubble 自己按 run_id 复用已有气泡并补回提问卡。
+    // 不再用跨重连的 seen 集合，否则会把“服务端仍在等待、界面却没显示”的任务
+    // 永久藏起来，最后表现成所有新消息都被“请先确认”挡住。
     approvalBubble(cid, p);
   } else if (p.type === "plan") {
     // 候选计划：一张卡一条消息，等待用户在卡上点确认（服务端把这一份也存进了指针行）
@@ -4550,7 +4741,8 @@ async function finishCancel() {
   return cleaned;
 }
 
-async function uploadOne(f, cid) {
+async function uploadOne(f, cid, { attach = true } = {}) {
+  let ok = false;
   uploading.value = f.name;
   uploadPercent.value = 0;
   cancelWanted = false;
@@ -4567,10 +4759,12 @@ async function uploadOne(f, cid) {
       j = r.j; resumed = r.resumed; had = r.had; verified = r.verified;
     }
     uploadPercent.value = 100;
-    atts(cid).push({
-      material_id: j.material_id, filename: j.filename, kind: j.kind,
-      url: j.url, bytes: j.bytes, duration: j.duration,
-    });
+    if (attach) {
+      atts(cid).push({
+        material_id: j.material_id, filename: j.filename, kind: j.kind,
+        url: j.url, bytes: j.bytes, duration: j.duration,
+      });
+    }
     if (resumed && had) {
       msgs(cid).push({ role: "assistant", text: `续传上了：服务端已有 ${had} 片，只补了剩下的`, state: "done" });
     }
@@ -4581,6 +4775,7 @@ async function uploadOne(f, cid) {
         + (active.value !== cid ? "，回到本会话后随消息附上" : ""),
       state: "done",
     });
+    ok = true;
   } catch (e) {
     if (cancelWanted) {
       const n = await finishCancel();
@@ -4607,22 +4802,52 @@ async function uploadOne(f, cid) {
     activeUploadId.value = "";
     scrollDown();
   }
+  return ok;
+}
+
+async function uploadFiles(files, { attach = true } = {}) {
+  if (!files.length) return { total: 0, ok: 0 };
+  const cid = await ensureActive();
+  ensureSocket(cid);
+  let ok = 0;
+  for (const f of files) {   // 大文件顺序传，避免互抢带宽
+    if (await uploadOne(f, cid, { attach })) ok += 1;
+  }
+  return { total: files.length, ok };
 }
 
 async function onFiles(e) {
   const files = [...(e.target.files || [])];
   e.target.value = "";
-  const cid = await ensureActive();
-  ensureSocket(cid);
-  for (const f of files) await uploadOne(f, cid);   // 大文件顺序传，避免互抢带宽
+  await uploadFiles(files, { attach: true });
+}
+
+async function onLibraryFiles(e) {
+  const files = [...(e.target.files || [])];
+  e.target.value = "";
+  if (!files.length) return;
+  libraryUploadMsg.value = `正在上传 ${files.length} 个文件…`;
+  const got = await uploadFiles(files, { attach: false });
+  await loadMaterials();
+  libraryUploadMsg.value = got.ok === got.total
+    ? `已上传并入库 ${got.ok} 个素材。`
+    : `上传完成 ${got.ok}/${got.total}，失败原因已写入当前对话。`;
+}
+
+async function onLibraryDrop(e) {
+  const files = [...(e.dataTransfer?.files || [])];
+  if (!files.length) return;
+  libraryUploadMsg.value = `正在上传 ${files.length} 个文件…`;
+  const got = await uploadFiles(files, { attach: false });
+  await loadMaterials();
+  libraryUploadMsg.value = got.ok === got.total
+    ? `已上传并入库 ${got.ok} 个素材。`
+    : `上传完成 ${got.ok}/${got.total}，失败原因已写入当前对话。`;
 }
 
 async function onDrop(e) {
   const files = [...(e.dataTransfer?.files || [])];
-  if (!files.length) return;
-  const cid = await ensureActive();
-  ensureSocket(cid);
-  for (const f of files) await uploadOne(f, cid);
+  await uploadFiles(files, { attach: true });
 }
 
 // ---- 链接取料：POST /fetch_media → 与 /upload 同一条待发附件通道，只多一个来源标记 ----
@@ -4707,6 +4932,16 @@ const memoryMsg = ref("");
 const memoryCompacting = ref("");   // 正在整理哪个分类（"*" = 全部）
 const memoryReport = ref(null);     // 最近一次整理的判决（null = 还没整理过）
 
+// Memory v2（Graphiti）：状态、最近事件、分项探针与单条详情。
+// 它与上面的旧 memories 表并存；页面不把两套记忆混成一个“总记忆”。
+const graphMemory = ref(null);
+const graphMemoryEvents = ref([]);
+const graphMemoryMsg = ref("");
+const graphMemoryBusy = ref("");
+const graphMemoryProbe = ref(null);
+const graphMemoryOpenId = ref("");
+const graphMemoryDetail = ref(null);
+
 async function loadSettings() {
   await ensureIdentity();
   const r = await fetch("/settings", { headers: authHeaders() });
@@ -4747,12 +4982,123 @@ async function toggleSettings() {
   // 不占 keyError——记忆读不到不该让整页设置看起来是坏的。
   memoryMsg.value = "";
   await loadMemories();
+  graphMemoryMsg.value = "";
+  graphMemoryProbe.value = null;
+  await loadGraphMemory();
   // 提示词清单一同拉一次：它是「哪句话在生效」的答案，与记忆一样属于
   // 「此前只有代码里能看到」的东西；失败同样只写进自己区块的回话。
   promptOpen.value = "";
   await loadPrompts();
   mcpSetMsg.value = "";
   await loadMcpAdmin();
+}
+
+// ---- Memory v2：项目事件账本 + Graphiti 同步观测 ----
+
+function graphMemoryModeLabel(mode) {
+  return ({
+    off: "关闭",
+    shadow: "影子写入",
+    read: "只读注入",
+    primary: "主记忆",
+  })[mode] || mode || "未知";
+}
+
+async function loadGraphMemory() {
+  try {
+    await ensureIdentity();
+    const [statusRes, eventsRes] = await Promise.all([
+      fetch("/memory/v2/status", { headers: authHeaders() }),
+      fetch("/memory/v2/events?limit=40", { headers: authHeaders() }),
+    ]);
+    const status = await statusRes.json().catch(() => ({}));
+    const events = await eventsRes.json().catch(() => ({}));
+    if (!statusRes.ok) throw new Error(status.detail || ("HTTP " + statusRes.status));
+    if (!eventsRes.ok) throw new Error(events.detail || ("HTTP " + eventsRes.status));
+    graphMemory.value = status;
+    graphMemoryEvents.value = events.events || [];
+    if (graphMemoryOpenId.value) {
+      const current = graphMemoryEvents.value.find(
+        (row) => row.id === graphMemoryOpenId.value);
+      if (!current) {
+        graphMemoryOpenId.value = "";
+        graphMemoryDetail.value = null;
+      }
+    }
+  } catch (e) {
+    graphMemoryMsg.value = "读不到项目记忆：" + e.message;
+  }
+}
+
+async function probeGraphMemory() {
+  if (graphMemoryBusy.value) return;
+  graphMemoryBusy.value = "probe";
+  graphMemoryMsg.value = "";
+  graphMemoryProbe.value = null;
+  try {
+    await ensureIdentity();
+    const r = await fetch("/memory/v2/check", {
+      method: "POST", headers: authHeaders(),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.detail || ("HTTP " + r.status));
+    graphMemoryProbe.value = j;
+    graphMemoryMsg.value = j.ok ? "三项连通性检查通过。" : "有检查项未通过，详情见下。";
+    await loadGraphMemory();
+  } catch (e) {
+    graphMemoryMsg.value = "连通性检查失败：" + e.message;
+  } finally {
+    graphMemoryBusy.value = "";
+  }
+}
+
+async function openGraphMemoryEvent(eventId) {
+  if (graphMemoryOpenId.value === eventId) {
+    graphMemoryOpenId.value = "";
+    graphMemoryDetail.value = null;
+    return;
+  }
+  graphMemoryOpenId.value = eventId;
+  graphMemoryDetail.value = null;
+  await loadGraphMemoryDetail(eventId);
+}
+
+async function loadGraphMemoryDetail(eventId) {
+  try {
+    await ensureIdentity();
+    const r = await fetch(`/memory/v2/events/${encodeURIComponent(eventId)}`, {
+      headers: authHeaders(),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.detail || ("HTTP " + r.status));
+    graphMemoryDetail.value = j.event || null;
+  } catch (e) {
+    graphMemoryMsg.value = "读不到事件详情：" + e.message;
+  }
+}
+
+async function retryGraphMemoryEvent(eventId) {
+  if (graphMemoryBusy.value) return;
+  graphMemoryBusy.value = eventId;
+  graphMemoryMsg.value = "";
+  try {
+    await ensureIdentity();
+    const r = await fetch(
+      `/memory/v2/events/${encodeURIComponent(eventId)}/retry`,
+      { method: "POST", headers: authHeaders() },
+    );
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.detail || ("HTTP " + r.status));
+    graphMemoryMsg.value = "已重新放回待同步队列。";
+    await loadGraphMemory();
+    if (graphMemoryOpenId.value === eventId) {
+      await loadGraphMemoryDetail(eventId);
+    }
+  } catch (e) {
+    graphMemoryMsg.value = "重试失败：" + e.message;
+  } finally {
+    graphMemoryBusy.value = "";
+  }
 }
 
 // ---- 记忆：查看 / 编辑 / 删除（后端 /memories，与 Agent 的 update_memory 同一张表）----
@@ -5143,6 +5489,7 @@ async function testSearchConn() {
 // /settings/image 与 /settings/image/test 两条路由后端已不再提供，前端留着只会打空。
 
 function newConv() {
+  convLoadEpoch += 1;
   const c = freshConv();
   convs.value.unshift(c);
   histories[c.id] = [];
@@ -5189,8 +5536,15 @@ onMounted(() => {
   // 风格包要**一进来就拉**：入口那个下拉只列 `kind=style`，等用户打开工具库
   // 才加载的话，第一次进页面根本看不到「剪影年轮」。
   ensureIdentity().catch(() => {}).then(loadSkillsAdmin);
+  // 审批卡看门狗：低频只读对账，补回丢失的一次性 WebSocket 审批帧。
+  approvalSyncTimer = setInterval(() => {
+    if (active.value) syncActiveApproval(active.value);
+  }, 4000);
 });
-onBeforeUnmount(() => Object.values(socks).forEach((s) => s.close && s.close()));
+onBeforeUnmount(() => {
+  if (approvalSyncTimer) clearInterval(approvalSyncTimer);
+  Object.values(socks).forEach((s) => s.close && s.close());
+});
 </script>
 
 <template>
@@ -5343,11 +5697,20 @@ onBeforeUnmount(() => Object.values(socks).forEach((s) => s.close && s.close()))
                   <b>🎬 {{ m.text }}</b>
                   <span v-if="m.duration">时长 {{ Math.round(m.duration) }}s</span>
                   <a :href="m.url" download>下载成片</a>
+                  <button v-if="(m.voiceFailed || []).length" class="clip mc-voice-retry"
+                          :disabled="voiceRetryBusy[m.filmId]"
+                          :title="'失败镜：' + m.voiceFailed.join('、')"
+                          @click="retryVoiceCard(m)">
+                    {{ voiceRetryBusy[m.filmId] ? "重配中…" : "重配失败镜" }}
+                  </button>
                   <!-- 开关来自产物自己带的命中表：没有表就只能整片重做，按钮摆上去点了也是 404 -->
                   <button v-if="m.hitmap && m.artifactId" class="clip mc-patch"
                           title="在画面上框住要改的那块，只重烧受影响的那几镜"
                           @click="openMotionEditor(m)">✂ 选区改</button>
                   <span v-else class="mc-nopatch">这一版不能选着改（出片时没量到命中表）</span>
+                </div>
+                <div v-if="voiceRetryMsg[m.filmId]" class="mc-voice-note">
+                  {{ voiceRetryMsg[m.filmId] }}
                 </div>
                 <!-- 证据分级：渲染完成不等于每条都验过，这里把「有证据 / 没验」摊开 -->
                 <details v-if="(m.evidence || []).length" class="mc-ev">
@@ -5450,8 +5813,8 @@ onBeforeUnmount(() => Object.values(socks).forEach((s) => s.close && s.close()))
             <template v-else-if="m.kind === 'render'">
               <div class="render-bar" :class="m.state">
                 <div class="rb-head">
-                  <b>{{ m.state === 'error' ? '✗ 渲染失败'
-                        : m.state === 'done' ? '✓ 渲染完成'
+                  <b>{{ m.state === 'error' ? '✗ ' + renderStageText(m)
+                        : m.state === 'done' ? '✓ ' + renderStageText(m)
                         : '⏳ ' + renderStageText(m) }}</b>
                   <span v-if="m.state !== 'error'" class="rb-pct">{{ m.percent || 0 }}%</span>
                 </div>
@@ -5459,6 +5822,7 @@ onBeforeUnmount(() => Object.values(socks).forEach((s) => s.close && s.close()))
                   <i :style="{ width: Math.max(3, Math.min(100, m.percent || 0)) + '%' }"></i>
                 </div>
                 <div v-if="m.error" class="rb-error">{{ m.error }}</div>
+                <div v-else-if="m.message" class="rb-msg">{{ m.message }}</div>
                 <div v-else-if="m.artifact_id" class="rb-art">渲染任务 {{ m.artifact_id }}</div>
               </div>
             </template>
@@ -5500,8 +5864,9 @@ onBeforeUnmount(() => Object.values(socks).forEach((s) => s.close && s.close()))
                 <button class="qc-pg" :disabled="qLastPage()"
                         title="下一题" @click="qNext">›</button>
               </div>
-              <button class="pm-x" :title="'收起（选择仍会保留，随时可再打开）'"
-                      @click="qClose">×</button>
+              <button class="pm-x"
+                      :title="questionCard.approval ? '取消等待任务' : '收起（选择仍会保留，随时可再打开）'"
+                      :disabled="questionCard.submitting" @click="qClose">×</button>
             </div>
             <p class="qc-title">{{ qCurrentPage().title }}</p>
             <p v-if="questionCard.reason && questionCard.reason !== qCurrentPage().title"
@@ -5583,7 +5948,7 @@ onBeforeUnmount(() => Object.values(socks).forEach((s) => s.close && s.close()))
                 跳过这题
               </button>
               <button class="clip ghost" :disabled="questionCard.submitting" @click="qClose">
-                稍后再说
+                {{ questionCard.approval ? "取消等待任务" : "稍后再说" }}
               </button>
               <span class="qc-hint">
                 {{ qAnswered(questionCard.page) ? "" : "选一项，或用 ✎ 自己写" }}
@@ -6225,10 +6590,17 @@ onBeforeUnmount(() => Object.values(socks).forEach((s) => s.close && s.close()))
         </div>
       </div>
 
-      <div v-if="activePanel === 'library'" class="library ex-lib">
+      <div v-if="activePanel === 'library'" class="library ex-lib"
+           @dragover.prevent.stop="true"
+           @drop.prevent.stop="onLibraryDrop">
         <!-- 资源管理器那种排法：上面一条工具条，左边文件夹，右边内容。 -->
         <div class="ex-bar">
           <span class="lib-count">{{ libraryItems.length }} 个素材</span>
+          <label class="lib-add-btn" :class="{ disabled: uploading }">
+            <input type="file" multiple accept="video/*,image/*" hidden
+                   :disabled="uploading" @change="onLibraryFiles" />
+            {{ uploading ? `上传中 ${uploadPercent ? uploadPercent + "%" : "…"}` : "上传视频/图片" }}
+          </label>
           <button class="help" @click="loadMaterials" :disabled="loadingLibrary">
             {{ loadingLibrary ? "刷新中…" : "刷新" }}
           </button>
@@ -6251,8 +6623,11 @@ onBeforeUnmount(() => Object.values(socks).forEach((s) => s.close && s.close()))
           </span>
         </div>
         <div v-if="!libraryItems.length && !loadingLibrary" class="lib-empty">
-          还没有画面素材。上传视频或图片后会出现在这里（音频在「音乐库」）。
+          还没有画面素材。点上方「上传视频/图片」，或把文件直接拖进本面板
+          （音频在「音乐库」）。
         </div>
+        <div v-if="libraryUploadMsg" class="lib-empty"
+             :class="{ bad: libraryUploadMsg.includes('失败') }">{{ libraryUploadMsg }}</div>
         <!-- 文件夹这一层：只列类型，不把里面的素材一起摊开。 -->
         <div v-else-if="!materialFolder" class="ex-flist">
           <div v-for="f in materialFolders" :key="'mf-' + f.key" class="ex-frow"
@@ -6921,6 +7296,100 @@ onBeforeUnmount(() => Object.values(socks).forEach((s) => s.close && s.close()))
         <!-- 图像出图后端那块设置（provider / 密钥 / 模型 / 尺寸 + 保存 / 自检 / 清除覆盖）已随出图链路一起拿掉：
              成片不再从任何图源取图（素材库检索、出图 API、上传位图都没有了），每一镜由 LLM 写 TSX 现画，
              这块面板留着就是让人去配一条不存在的路。 -->
+        <!-- Memory v2：项目事件账本与 Graphiti 同步观测。与下面的旧 memories 表并存，
+             但语义不同：这里一条事件属于某部影片、某个版本或某次渲染。 -->
+        <div class="set-line set-head">
+          项目记忆（Graphiti）
+          <span v-if="graphMemory" class="set-note">
+            {{ graphMemoryModeLabel(graphMemory.mode) }}
+            · worker {{ graphMemory.sync && graphMemory.sync.worker_running ? "运行中" : "未运行" }}
+          </span>
+          <button class="clip ghost" :disabled="!!graphMemoryBusy"
+                  @click="loadGraphMemory">刷新</button>
+          <button class="clip" :disabled="!!graphMemoryBusy
+                    || !graphMemory || !graphMemory.enabled"
+                  @click="probeGraphMemory">
+            {{ graphMemoryBusy === "probe" ? "检查中…" : "连通性检查" }}
+          </button>
+        </div>
+        <template v-if="graphMemory">
+          <div v-if="graphMemory.mode === 'off'" class="set-note">
+            当前关闭，旧记忆路径不受影响。
+          </div>
+          <template v-else>
+            <div class="gm-status">
+              <span>云端 {{ graphMemory.cloud_ready ? "已配置" : "未配置" }}</span>
+              <span>图谱 {{ graphMemory.graphiti_ready ? "就绪" : "未就绪" }}</span>
+              <span>待同步 {{ graphMemory.events ? graphMemory.events.pending : 0 }}</span>
+              <span>同步中 {{ graphMemory.events ? graphMemory.events.processing : 0 }}</span>
+              <span>已完成 {{ graphMemory.events ? graphMemory.events.done : 0 }}</span>
+              <span :class="{ bad: graphMemory.events && graphMemory.events.error }">
+                失败 {{ graphMemory.events ? graphMemory.events.error : 0 }}
+              </span>
+            </div>
+            <div v-if="graphMemory.sync && graphMemory.sync.last_drain" class="set-note">
+              上次同步：{{ String(graphMemory.sync.last_drain.at || "").slice(0, 19).replace("T", " ") }}
+              · 领取 {{ graphMemory.sync.last_drain.claimed }} / 完成
+              {{ graphMemory.sync.last_drain.done }} / 失败
+              {{ graphMemory.sync.last_drain.error }}
+            </div>
+            <div v-if="graphMemory.sync && graphMemory.sync.last_error" class="set-note bad">
+              {{ graphMemory.sync.last_error }}
+            </div>
+            <div v-if="graphMemoryProbe" class="gm-probe">
+              <div v-for="(check, key) in graphMemoryProbe.checks || {}"
+                   :key="key" class="gm-probe-row" :class="{ bad: !check.ok }">
+                <b>{{ key }}</b>
+                · {{ check.ok ? "通过" : "失败" }} · {{ check.latency_ms || 0 }} ms
+                <template v-if="check.model"> · {{ check.model }}</template>
+                <template v-if="check.dim"> · {{ check.dim }} 维</template>
+                <span v-if="check.error"> · {{ check.error }}</span>
+              </div>
+              <div v-if="graphMemoryProbe.reason" class="set-note bad">
+                {{ graphMemoryProbe.reason }} {{ graphMemoryProbe.error || "" }}
+              </div>
+            </div>
+            <div v-if="!graphMemoryEvents.length" class="set-note">还没有项目事件。</div>
+            <div v-for="row in graphMemoryEvents" :key="row.id" class="mem-block gm-event">
+              <div class="set-line">
+                <b class="set-v">{{ row.event_type }}</b>
+                <span class="gm-badge" :class="'gm-' + row.graph_status">
+                  {{ row.graph_status }}
+                </span>
+                <span class="set-note">
+                  {{ String(row.created_at || "").slice(0, 19).replace("T", " ") }}
+                  · {{ row.film_id }}
+                </span>
+                <button class="clip ghost" @click="openGraphMemoryEvent(row.id)">
+                  {{ graphMemoryOpenId === row.id ? "收起" : "详情" }}
+                </button>
+                <button v-if="row.graph_status === 'error'" class="clip"
+                        :disabled="!!graphMemoryBusy"
+                        @click="retryGraphMemoryEvent(row.id)">
+                  {{ graphMemoryBusy === row.id ? "重试中…" : "重试" }}
+                </button>
+              </div>
+              <div v-for="(fact, i) in (row.payload && row.payload.facts || []).slice(0, 3)"
+                   :key="i" class="set-note">· {{ fact }}</div>
+              <div v-if="row.error" class="set-note bad">{{ row.error }}</div>
+              <div v-if="graphMemoryOpenId === row.id" class="gm-detail">
+                <div class="set-note">
+                  version {{ row.version_id || "—" }}
+                  · render {{ row.render_job_id || "—" }}
+                  · episode {{ row.graph_episode_uuid || "—" }}
+                </div>
+                <pre>{{ JSON.stringify(
+                  graphMemoryDetail && graphMemoryDetail.id === row.id
+                    ? graphMemoryDetail.payload || {}
+                    : row.payload || {}, null, 2) }}</pre>
+              </div>
+            </div>
+          </template>
+        </template>
+        <p v-if="graphMemoryMsg" class="set-note"
+           :class="{ bad: graphMemoryMsg.includes('失败') || graphMemoryMsg.includes('读不到')
+                    || graphMemoryMsg.includes('未通过') }">{{ graphMemoryMsg }}</p>
+
         <!-- 记忆：Agent 自己攒的长期记忆，此前只能由 update_memory/read_memory 读写，
              用户在界面上看不见也改不掉。这一块把它摊开——查、改、删都在这里。 -->
         <div class="set-line set-head">
@@ -7627,6 +8096,15 @@ onBeforeUnmount(() => Object.values(socks).forEach((s) => s.close && s.close()))
   margin-left: auto; padding: 2px 8px; font-size: 12px; letter-spacing: 1px;
   color: var(--vermilion-deep); border-color: var(--vermilion-deep);
 }
+.media-card .meta .mc-voice-retry { color: var(--vermilion-deep); }
+.mc-voice-note {
+  padding: 6px 9px;
+  border-left: 2px solid var(--vermilion);
+  background: color-mix(in srgb, var(--vermilion) 6%, transparent);
+  color: var(--ink-soft);
+  font-size: 12px;
+  line-height: 1.5;
+}
 .media-card .meta:has(.mc-patch) a { margin-left: 0; }
 .mc-nopatch { font-size: 11.5px; opacity: .72; }
 
@@ -7875,6 +8353,32 @@ onBeforeUnmount(() => Object.values(socks).forEach((s) => s.close && s.close()))
   background: rgba(200, 64, 31, 0.05); border: 1px dotted var(--vermilion); border-radius: 4px;
 }
 .mem-report-row { color: var(--ink); }
+/* Memory v2：项目事件一行一个，状态用窄标签；详情只展开 JSON，不做图谱可视化。 */
+.gm-status {
+  display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 8px 10px;
+  font-family: ui-monospace, monospace; font-size: 11.5px; color: var(--ink-soft);
+  background: rgba(255, 253, 247, 0.72); border-left: 2px solid var(--line);
+}
+.gm-event { gap: 4px; }
+.gm-badge {
+  padding: 1px 6px; border: 1px solid var(--line); border-radius: 3px;
+  font-family: ui-monospace, monospace; font-size: 10.5px; color: var(--ink-soft);
+}
+.gm-badge.gm-done { color: #527345; border-color: #9eb18f; }
+.gm-badge.gm-error { color: var(--vermilion-deep); border-color: var(--vermilion); }
+.gm-badge.gm-processing { color: #8a6a3a; border-color: #c9b27f; }
+.gm-probe { display: flex; flex-direction: column; gap: 3px; padding: 7px 10px;
+  border: 1px dotted var(--line); border-radius: 4px; }
+.gm-probe-row { font-family: ui-monospace, monospace; font-size: 11.5px; line-height: 1.6;
+  color: var(--ink-soft); }
+.gm-detail { display: flex; flex-direction: column; gap: 5px; margin-top: 4px; }
+.gm-detail pre {
+  margin: 0; padding: 9px 11px; max-height: 18rem; overflow: auto;
+  white-space: pre-wrap; word-break: break-word;
+  font-family: ui-monospace, monospace; font-size: 11.5px; line-height: 1.55;
+  color: var(--ink); background: rgba(255, 253, 247, 0.9);
+  border: 1px dashed var(--line); border-radius: 4px;
+}
 /* 提示词区块：按相（phase）分组，每份一行、点开看正文。只读——不给输入框，
    因为改这里落不进镜像（见 loadPrompts 上方那段注释）。 */
 .pmt-phase { display: flex; flex-direction: column; gap: 2px; padding: 6px 0 2px; }
@@ -8203,6 +8707,7 @@ onBeforeUnmount(() => Object.values(socks).forEach((s) => s.close && s.close()))
   border: 0; border-radius: 4px; transition: all 0.18s;
 }
 .lib-add-btn:hover { background: var(--vermilion-deep); }
+.lib-add-btn.disabled { opacity: .55; cursor: wait; pointer-events: none; }
 .lib-del-btn {
   cursor: pointer; padding: 5px 14px;
   font-family: var(--serif); font-size: 12px; letter-spacing: 1px;
@@ -8764,7 +9269,7 @@ onBeforeUnmount(() => Object.values(socks).forEach((s) => s.close && s.close()))
 .rb-track { height: 6px; margin: 7px 0 4px; border-radius: 999px; background: var(--paper-deep); overflow: hidden; }
 .rb-track i { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--gold), var(--vermilion)); transition: width .6s ease; }
 .render-bar.done .rb-track i { background: var(--gold); }
-.rb-art, .rb-error { font-size: 11px; color: var(--ink-soft); }
+.rb-art, .rb-msg, .rb-error { font-size: 11px; color: var(--ink-soft); }
 .rb-error { color: var(--vermilion-deep); }
 
 @media (max-width: 760px) {

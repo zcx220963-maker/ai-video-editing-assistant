@@ -52,6 +52,7 @@ PG_KEY = "sk-from-app-secrets-PG0001"
 ENV_KEY = "sk-from-environment-ENV0002"
 FALLBACK_KEY = "sk-from-fallback-slot-F0003"
 OTHER_KEY = "sk-another-user-key-OTHER04"
+VLM_KEY = "sk-vlm-dedicated-key-VLM0005"
 
 _checks = 0
 _fails = 0
@@ -64,7 +65,8 @@ def clear_env_keys() -> dict[str, str | None]:
     凡是判「环境变量没配时落到哪一层」的用例都必须一起 pop 掉——只 pop 首选那把，
     机器上残留的别名会让判据看环境脸色（改之前不存在这个问题，因为只认一个名字）。
     """
-    return {n: os.environ.pop(n, None) for n in SEC.ENV_KEY_NAMES}
+    names = (*SEC.ENV_KEY_NAMES, "DEEPSEEK_VL_API_KEY")
+    return {n: os.environ.pop(n, None) for n in names}
 
 
 def restore_env_keys(saved: dict[str, str | None]) -> None:
@@ -784,6 +786,11 @@ def case_storyline_resolves_pg_key() -> None:
         with use_identity("u-a", "c-1"):
             key, src = run(prov.resolve_key())
         check(key == PG_KEY and src == SEC.SOURCE_PG, "节点 await resolve_key 拿到前端配置")
+        run(st.secrets.put("u-a", SEC.VLM_API_KEY_NAME, VLM_KEY))
+        with use_identity("u-a", "c-1"):
+            key, src = run(prov.resolve_key())
+        check(key == VLM_KEY and src == SEC.SOURCE_PG,
+              "VLM 专用 Key 优先于主模型 Key")
         key, src = run(prov.resolve_key("u-none"))
         check(key == get_default_llm().api_key and src == SEC.SOURCE_FALLBACK,
               "该身份没配时落到主 LLM 的 key（一个 key 用到底）")

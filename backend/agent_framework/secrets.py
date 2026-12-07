@@ -17,6 +17,8 @@ from .identity import current_identity
 from .storage.repositories import mask
 
 API_KEY_NAME = "model_api_key"          # 主模型密钥（一把 key 用到底）
+VLM_API_KEY_NAME = "vlm_api_key"        # 视觉理解专用密钥；未配置才回落到主模型密钥
+ASR_API_KEY_NAME = "asr_api_key"        # 云端语音识别专用密钥
 MAIN_MODEL_KEY = "model_name"           # 主模型名（按用户覆盖;空 = 默认 DeepSeek）
 MAIN_BASE_KEY = "base_url"              # 主模型地址（按用户覆盖;空 = 默认）
 JUDGE_BASE_KEY = "judge_base_url"       # 判断模型三件套(base_url/model/key)
@@ -135,11 +137,39 @@ async def resolve_api_key(user_id: str = "", *, fallback: str = "") -> tuple[str
     return "", SOURCE_NONE
 
 
+async def resolve_vlm_key(user_id: str = "", *, env_name: str = "",
+                          fallback: str = "") -> tuple[str, str]:
+    """解析视觉模型 Key：VLM 页面配置 → VLM 专用环境变量 → 主模型 Key。"""
+    uid = user_id or current_user_id()
+    dedicated = (await get_user_key(uid, VLM_API_KEY_NAME)).strip()
+    if dedicated:
+        return dedicated, SOURCE_PG
+    env_key = (os.environ.get(env_name, "") if env_name else "").strip()
+    if env_key:
+        return env_key, f"环境变量 {env_name}"
+    return await resolve_api_key(uid, fallback=fallback)
+
+
+async def resolve_asr_key(user_id: str = "", *, env_name: str = "",
+                          fallback: str = "") -> tuple[str, str]:
+    """解析云 ASR Key：ASR 页面配置 → ASR 专用环境变量 → 显式回落位。"""
+    uid = user_id or current_user_id()
+    dedicated = (await get_user_key(uid, ASR_API_KEY_NAME)).strip()
+    if dedicated:
+        return dedicated, SOURCE_PG
+    env_key = (os.environ.get(env_name, "") if env_name else "").strip()
+    if env_key:
+        return env_key, f"环境变量 {env_name}"
+    value = (fallback or "").strip()
+    return (value, SOURCE_FALLBACK) if value else ("", SOURCE_NONE)
+
+
 __all__ = ["API_KEY_NAME", "CACHE_TTL_SEC", "ENV_KEY_NAME", "ENV_KEY_NAMES", "SOURCE_PG",
            "SOURCE_ENV", "SOURCE_FALLBACK", "SOURCE_NONE", "bind_storage", "unbind_storage",
            "bound_storage", "current_user_id", "env_api_key", "invalidate",
-           "resolve_api_key", "resolve_search_config",
+           "resolve_api_key", "resolve_vlm_key", "resolve_asr_key", "resolve_search_config",
            "resolve_quota", "parse_int", "mask",
+           "VLM_API_KEY_NAME", "ASR_API_KEY_NAME",
            "SEARCH_PROVIDER_KEY", "SEARCH_API_KEY_NAME", "SEARCH_BASE_KEY",
            "ENV_SEARCH_KEY_NAME", "ENV_SEARCH_PROVIDER", "ENV_SEARCH_BASE",
            "QUOTA_LIMIT_KEY", "QUOTA_WINDOW_KEY", "ENV_QUOTA_LIMIT", "ENV_QUOTA_WINDOW"]
