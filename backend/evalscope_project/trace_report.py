@@ -104,7 +104,26 @@ def _case_section(
     facts = dict(result.get("facts") or {})
     runtime = dict(facts.get("runtime") or {})
     checkpoint = dict(facts.get("checkpoint") or {})
+    metrics = dict(result.get("metrics") or {})
     tool_rows = _tool_rows(events)
+    if not tool_rows:
+        for item in result.get("tool_calls_detail") or ():
+            if not isinstance(item, dict):
+                continue
+            ok = item.get("ok")
+            tool_rows.append({
+                "call_id": str(item.get("call_id") or ""),
+                "tool": str(item.get("tool") or ""),
+                "arguments": dict(item.get("arguments") or {}),
+                "result": str(item.get("result_preview") or ""),
+                "error": str(item.get("error") or ""),
+                "status": (
+                    "rejected" if item.get("rejected")
+                    else "completed" if ok is True
+                    else "failed" if ok is False
+                    else "running"
+                ),
+            })
     stages = [
         str(event.get("stage") or "")
         for event in events
@@ -140,7 +159,12 @@ def _case_section(
     if not calls_html:
         calls_html = (
             '<tr><td colspan="6" class="muted">'
-            "本案例没有实际工具调用</td></tr>"
+            + (
+                "工具调用 Trace 不完整，请查看证据缺口"
+                if result.get("trace_complete") is False
+                else "本案例没有实际工具调用"
+            )
+            + "</td></tr>"
         )
     answer = html.escape(str(result.get("final_answer") or ""))
     reasons = json.dumps(
@@ -164,6 +188,12 @@ def _case_section(
           <div><label>LLM 调用</label><b>{result.get("llm_calls", 0)}</b></div>
           <div><label>工具调用</label><b>{result.get("physical_calls", 0)}</b></div>
           <div><label>Stages</label><div>{stage_html}</div></div>
+        </div>
+        <div class="facts">
+          <div><label>耗时</label><b>{float(metrics.get("latency_sec", 0.0) or 0.0):.3f}s</b></div>
+          <div><label>Token</label><b>{int(metrics.get("total_tokens", 0) or 0)}</b></div>
+          <div><label>成本</label><b>¥{float(metrics.get("cost_yuan", 0.0) or 0.0):.6f}</b></div>
+          <div><label>Trace</label><b>{html.escape("完整" if result.get("trace_complete", True) else "有缺口")}</b></div>
         </div>
         <div class="facts">
           <div><label>当前 Stage</label><b>{html.escape(str(runtime.get("stage") or result.get("stage") or "无"))}</b></div>

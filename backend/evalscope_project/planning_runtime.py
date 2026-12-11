@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 from types import SimpleNamespace
 from typing import Any
 
@@ -37,6 +38,7 @@ from agent_framework.tool_gateway_coverage import install_b1_readonly_gateway
 from agent_framework.video_policy import derive_video_policy
 
 from .cases import CaseSpec
+from .minimal_agent import SidecarHook
 from .multi_skill_runtime import run_multi_skill_case
 from .routing_runtime import ScenarioResult
 from .trace import SidecarTrace
@@ -212,7 +214,9 @@ def _storyboard_gate_workflow() -> WorkflowSpec:
     )
 
 
-async def _plan_then_confirm() -> tuple[
+async def _plan_then_confirm(
+    trace: SidecarTrace,
+) -> tuple[
     StageRuntime,
     ToolRegistry,
     CapabilityRegistry,
@@ -246,7 +250,23 @@ async def _plan_then_confirm() -> tuple[
     )
     with use_gateway_approvals([approval]):
         with use_gateway_call_id(call_id):
+            started = time.monotonic()
+            trace.add(
+                "tool_call_started",
+                tool_name="plan_short_film",
+                arguments=params,
+                call_id=call_id,
+            )
             result = await registry.execute("plan_short_film", params)
+            trace.add(
+                "tool_call_finished",
+                tool_name="plan_short_film",
+                arguments=params,
+                call_id=call_id,
+                result_preview=str(result)[:1000],
+                elapsed_ms=round((time.monotonic() - started) * 1000, 3),
+                error="",
+            )
     observation = stage.observe(
         [ToolCall(call_id, "plan_short_film", params)],
         {call_id: result},
@@ -293,7 +313,7 @@ async def _run_ask_exclusive(
         llm,
         tools,
         context_builder=ContextBuilder("EVAL"),
-        hooks=CompositeHook([]),
+        hooks=CompositeHook([SidecarHook(trace)]),
         config=AgentConfig(max_iterations=4),
         checkpoint=checkpoints,
     )
@@ -363,7 +383,7 @@ async def _run_storyboard_adjustment(
     case: CaseSpec,
     trace: SidecarTrace,
 ) -> ScenarioResult:
-    stage, tools, _capabilities, plan, make = await _plan_then_confirm()
+    stage, tools, _capabilities, plan, make = await _plan_then_confirm(trace)
     registry = stage.tool_registry(tools, user_id="eval")
     names = set(registry.tool_names)
     errors: list[str] = []
@@ -404,7 +424,7 @@ async def _approved_plan_case(
     case: CaseSpec,
     trace: SidecarTrace,
 ) -> ScenarioResult:
-    stage, tools, _capabilities, plan, make = await _plan_then_confirm()
+    stage, tools, _capabilities, plan, make = await _plan_then_confirm(trace)
     approved_plan = dict(stage.stage_outputs.get("plan") or {})
     if not stage.settle_confirmation("approve"):
         raise RuntimeError("STORYBOARD_APPROVAL_GATE_REJECTED")
@@ -510,7 +530,7 @@ async def _run_malformed_ask(
         llm,
         tools,
         context_builder=ContextBuilder("EVAL"),
-        hooks=CompositeHook([]),
+        hooks=CompositeHook([SidecarHook(trace)]),
         config=AgentConfig(max_iterations=4),
         checkpoint=checkpoints,
     )

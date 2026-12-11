@@ -6,7 +6,8 @@
    （query ≤128 字、count 1~50、Bearer 鉴权）；
 ② 官方说明的重试规矩：408 / 429 / 5xx 等一下再试，402 余额不足、401 密钥无效直接报，
    其余 4xx 不重试；
-③ 检索工具：沿用模型密钥那一路出岔子（限流、服务端错）退回免 key 回落链，402 / 401 照实报；
+③ 检索工具：沿用模型密钥那一路出岔子（密钥、余额、限流、服务端错）都退回免 key 回落链，
+   并在回执里写明 DeepSeek 失败原因；
 ④ 抓取工具：官方 Fetch 成功就回 Markdown 正文并带计费行；没走成就退回直接抓；
 ⑤ 计费行能被主循环认出来记进预算。
 
@@ -95,7 +96,7 @@ def case_retry() -> None:
 
 
 def case_search_tool() -> None:
-    print("③ 检索工具：官方出岔子退回免费链；402 照实报；成功带计费行")
+    print("③ 检索工具：官方密钥/余额/服务故障都退回免费链；成功带计费行")
     real_auto, real_key = web.auto_provider, web.deepseek_auto_key
     real_call = web._deepseek_call
 
@@ -118,7 +119,12 @@ def case_search_tool() -> None:
               "官方 503（重试用完）：退回免费链出结果，不计费")
         web._deepseek_call = boom(402)
         out = asyncio.run(tool.execute("薄肌"))
-        check(out.startswith("Error:") and "维基" not in out, "402 余额不足：照实报，不悄悄换后端")
+        check("HTTP 402" in out and "已改用免 key 回落链" in out and "维基" in out,
+              "402 余额不足：写明原因并退回免费链出结果")
+        web._deepseek_call = boom(401)
+        out = asyncio.run(tool.execute("薄肌"))
+        check("HTTP 401" in out and "已改用免 key 回落链" in out and "维基" in out,
+              "401 密钥失效：搜索本身仍可经免费链工作")
         web._deepseek_call = lambda *a, **k: {"results": [
             {"title": "t", "url": "https://a.example/1", "summary": "s"}]}
         out = asyncio.run(tool.execute("薄肌"))

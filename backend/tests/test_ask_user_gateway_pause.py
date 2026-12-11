@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
+import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -211,6 +212,86 @@ async def _capability_question_agent_check() -> None:
         _plan.calls == 0 and _make.calls == 0,
         "capability question never calls plan_short_film or make_short_video",
     )
+
+
+async def _readonly_ask_on_demand_and_numeric_choice_check() -> None:
+    tools, caps, _ask, plan, make = _registry_and_caps()
+    session = Session(user_id="u", conversation_id="readonly-ask")
+    with tempfile.TemporaryDirectory(prefix="readonly-ask-") as td:
+        root = Path(td)
+        storage = build_storage(
+            "memory",
+            cache_root=root / "cache",
+            workspace_root=root / "workspace",
+        )
+        cp_mgr = CheckpointManager(storage)
+        llm = ScriptedLLM([
+            LLMResponse(
+                content=None,
+                tool_calls=[ToolCall(
+                    "readonly-question",
+                    "ask_user",
+                    {
+                        "title": "选择方案",
+                        "options": [
+                            {"key": "a", "label": "第一项"},
+                            {"key": "b", "label": "第二项"},
+                            {"key": "c", "label": "第三项"},
+                        ],
+                    },
+                )],
+            ),
+            LLMResponse(content="已按第三项继续。"),
+        ])
+        runner = AgentOnceRun(
+            llm,
+            tools,
+            context_builder=ContextBuilder("BASE"),
+            hooks=CompositeHook([]),
+            config=AgentConfig(max_iterations=4),
+            checkpoint=cp_mgr,
+        )
+        agent = Agent.__new__(Agent)
+        agent.runner = runner
+        agent.session_manager = FixedSessions(session)
+        agent._locks = {}
+        agent.workflows = WorkflowRegistry({})
+        agent.capabilities = caps
+        agent.routes = RouteRegistry({})
+        agent.skill_loader = None
+        agent.intent_classifier = None
+        agent.intent_guard = None
+        agent.plan_gate = None
+        agent.storage = storage
+
+        first = await agent.handle("u", "readonly-ask", "你会生成视频吗")
+        cp = await cp_mgr.awaiting_approval_for_session(session.session_id)
+        check(
+            cp is not None and cp.status == STATUS_AWAITING_APPROVAL,
+            f"read-only ask_user creates checkpoint on demand: {first}",
+        )
+        check(
+            cp is not None
+            and (cp.approval.get("ask") or {}).get("title") == "选择方案",
+            "on-demand checkpoint persists the actual question card",
+        )
+        second = await agent.handle("u", "readonly-ask", "3")
+        resolved = await cp_mgr.load(cp.run_id) if cp is not None else None
+        check(
+            resolved is not None and resolved.status == STATUS_COMPLETED
+            and len(llm.calls) >= 2
+            and any(
+                str(row.get("content") or "") == "第三项"
+                for row in (resolved.messages or [])
+                if isinstance(row, dict) and row.get("role") == "user"
+            ),
+            f"numeric reply resumes the same pending question: {second}/{getattr(resolved, 'status', '')}",
+        )
+        check(
+            plan.calls == 0 and make.calls == 0,
+            "read-only question answer stays read-only and executes no write tools",
+        )
+        await storage.close()
 
 
 async def _wrapped_ask_user_pause_check() -> None:
@@ -458,6 +539,8 @@ async def _malformed_ask_blocks_siblings_check() -> None:
 async def main() -> int:
     print("=== D087 capability question is read-only ===")
     await _capability_question_agent_check()
+    print("\n=== read-only ask_user pauses on demand and accepts numeric replies ===")
+    await _readonly_ask_on_demand_and_numeric_choice_check()
     print("\n=== D088 wrapped ask_user pauses exactly once ===")
     await _wrapped_ask_user_pause_check()
     print("\n=== D091 ask_user is exclusive in a batch ===")

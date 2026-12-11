@@ -8,11 +8,11 @@
     "schema_version": 1
   },
   "source_hashes": {
-    "inventory": "bc0927a39150abea6dafed1dd91a58481dfc9485c853b561bec4f9b914ff2cee",
+    "inventory": "c014897de674e968daa1a2b97399458cd75972a57ed972738d53df5e9ae838a0",
     "capabilities": "a9f63675b648c2cda010a34c80c7fa19de99f8a54e90268ec5c8fb73c10ed27c",
-    "mcp_capabilities": "cddb532ad0e29c191702153674110c1b605193d6d40dd0971effaa5d9619fcfb",
+    "mcp_capabilities": "7b5dddd2418b39dae725ff917c9eda6c96a2a797db55863f0155921039bb7909",
     "b1": "289948dd7ca55dbb5ca49396a12e26b4de4455f503d739cdd38d46ed0bf57f1e",
-    "b2": "27599189abd60a93cc4c89a93c41a84b7040fa1b4800c08064226b28f6b2f95e",
+    "b2": "9ad0e9ef7be2fba1e07ebf87133006d6077853b87788c962d4f368931de04010",
     "b3": "1760a3b0cba7761c8ed1afb8d297771370e25cfba697315ddd168cae35ed834e"
   },
   "batch_sets": {
@@ -1179,7 +1179,7 @@
       "binding_server": "",
       "binding_tool": "make_short_video",
       "binding_priority": 100,
-      "input_schema_digest": "bf929c040e05fa9aa050283fd20bf8bba0680bb4f897b3d0b27b8fe96140fef8",
+      "input_schema_digest": "05f9f021376137ef3d4d5b42a481e112dcd4e9e83dab41d45217614930179314",
       "policy": {
         "scope": "capability_stage",
         "route_bound": true,

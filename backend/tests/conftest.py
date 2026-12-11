@@ -44,6 +44,11 @@ ROOT = Path(_ROOT)
 LOG_DIR = ROOT / ".tmp" / "reg_pytest"
 TIMEOUT_SEC = 420
 
+# The legacy suite runs each file in a subprocess. Keep the parent and every
+# child deterministic even when the developer shell has production API keys.
+os.environ["PROJECT_EVAL_MODE"] = "1"
+os.environ["JUDGE_MAIN_LLM_FALLBACK"] = "0"
+
 
 def pytest_collect_file(file_path: Path, parent: pytest.Collector):
     """为每个 ``tests/test_*.py`` 挂一个「执行整份脚本」的收集器。"""
@@ -76,7 +81,13 @@ class ScriptItem(pytest.Item):
 
     def runtest(self) -> None:
         script = Path(str(self.path))
-        env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}
+        env = {
+            **os.environ,
+            "PYTHONIOENCODING": "utf-8",
+            "PYTHONUTF8": "1",
+            "PROJECT_EVAL_MODE": "1",
+            "JUDGE_MAIN_LLM_FALLBACK": "0",
+        }
         try:
             proc = subprocess.run(
                 [sys.executable, str(script)],

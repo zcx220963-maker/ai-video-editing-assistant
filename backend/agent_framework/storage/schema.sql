@@ -57,7 +57,7 @@ CREATE TABLE IF NOT EXISTS materials (
   height        integer,
   has_audio     boolean NOT NULL DEFAULT false,
   origin        text NOT NULL DEFAULT 'upload'
-                CHECK (origin IN ('upload','library','bgm','url','render','art')),
+                CHECK (origin IN ('upload','library','chat','bgm','url','render','art')),
   created_at    timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS mat_owner_idx  ON materials(owner_user_id, created_at DESC);
@@ -126,6 +126,10 @@ CREATE TABLE IF NOT EXISTS upload_sessions (
   part_count    integer NOT NULL,
   -- 整文件指纹：客户端给则在拼接完成时校验，空串表示未提供（只按字节数收口）
   sha256        text NOT NULL DEFAULT '',
+  -- uploads are purpose-bound. Library uploads may appear in 素材库, while
+  -- chat uploads belong only to the active conversation.
+  origin        text NOT NULL DEFAULT 'upload'
+                CHECK (origin IN ('upload','library','chat')),
   status        text NOT NULL DEFAULT 'uploading'
                 CHECK (status IN ('uploading','completed')),
   -- 拼装入库后的素材行 id；completed 之外为 NULL

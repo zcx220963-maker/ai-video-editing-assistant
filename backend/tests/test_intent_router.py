@@ -17,7 +17,7 @@ from agent_framework.capability_catalog import capability_catalog_text  # noqa: 
 from agent_framework.hooks import CompositeHook  # noqa: E402
 from agent_framework.intent_router import (  # noqa: E402
     IntentDecision, LLMIntentClassifier, derive_intent,
-    intent_allows_tool, use_intent,
+    intent_allows_tool, strip_frontend_control_prefix, use_intent,
 )
 from agent_framework.session import Session  # noqa: E402
 from agent_framework.llm import ScriptedLLM  # noqa: E402
@@ -97,6 +97,36 @@ def history(assistant: str = "", user: str = "") -> list[dict]:
 
 
 async def main() -> int:
+    with use_intent(IntentDecision(
+            "general_action", "general", False, "明确通用动作", 0.9)):
+        check(intent_allows_tool("write_file")[0],
+              "general 路由允许通用文件工具")
+        check(intent_allows_tool("spawn_subagent")[0],
+              "general 路由允许子 Agent")
+        check(intent_allows_tool("patch_video")[0]
+              and intent_allows_tool("rerun_from")[0],
+              "general 路由保留高级补丁/分叉工具")
+        for hidden in ("check_film", "check_shot_code", "dag_contract",
+                       "preview_shot", "preview_caption", "preview_voice",
+                       "read_node_history", "render_status",
+                       "write_short_shots"):
+            check(not intent_allows_tool(hidden)[0],
+                  f"general 路由不暴露系统/内部工具：{hidden}")
+
+    legacy = "【全自动：不用给我看分镜，直接出片】\n你好"
+    check(strip_frontend_control_prefix(legacy) == "你好",
+          "旧前端隐藏执行前缀在进入意图识别前被剥掉")
+    for text in ("你好", "你好呀", "你会什么", "谢谢"):
+        d = derive_intent(text, go_straight=True)
+        check(d.route == "read_only" and d.read_only,
+              f"全自动开关不能把问候/咨询升级为执行：{text} -> {d.route}")
+    d = derive_intent(legacy, go_straight=True)
+    check(d.route == "read_only" and d.read_only,
+          "旧前缀+你好仍按只读处理，不进入视频创建")
+    d = derive_intent("帮我做一个 30 秒的视频", go_straight=True)
+    check(d.route == "video_create" and not d.read_only,
+          "明确的视频创作请求仍进入 video_create")
+
     current = "用这个音乐的前5s当配音"
     d = derive_intent(current)
     check(d.route == "audio_bgm_edit" and not d.read_only,
@@ -117,12 +147,31 @@ async def main() -> int:
         check(d.route == "read_only" and d.read_only,
               f"能力问句只读：{text} -> {d.intent}/{d.route}")
 
+    d = derive_intent("就用原视频的音乐", attachments=["mat-video"])
+    check(d.route == "multi_skill"
+          and [step.skill for step in d.skill_sequence] == [
+              "highlight_extraction_skill",
+              "subtitle_imitation_skill",
+              "default_editing_workflow_skill",
+          ],
+          "引用刚上传的视频音乐进入三 Skill 素材剪辑链，不再误走旧片 BGM")
+    d = derive_intent("就用原视频的音乐")
+    check(d.route == "audio_bgm_edit",
+          "没有上传视频上下文时仍按普通 BGM 编辑处理")
+    d = derive_intent("视频里有音乐", attachments=["mat-video"])
+    check(d.route == "audio_bgm_edit",
+          "上传视频自带音乐时进入提取音轨挂 BGM 的路线")
+    d = derive_intent("不是音乐是视频", attachments=["mat-video"])
+    check(d.route == "audio_bgm_edit",
+          "澄清“不是音乐是视频”仍识别为视频内音轨提取")
+
     for text in (
         "帮我生成视频",
         "给我做一个60秒视频",
         "生成一条短视频",
         "直接出片",
         "你能帮我生成视频吗",
+        "你知道邵艾伦的薄肌理论吗，帮我生成vibe知识大赏",
     ):
         d = derive_intent(text)
         check(d.route == "video_create" and not d.read_only,
@@ -244,6 +293,20 @@ async def main() -> int:
           f"★ Agent 按上下文给纯 BGM 只暴露 set_film_bgm：{runner.seen}")
     check("read_file" not in runner.seen and "write_file" not in runner.seen,
           f"★ 最小工具面不含通用文件和写工具：{runner.seen}")
+
+    runner.seen, runner.sections = [], []
+    await agent.handle("u", "c", "你好", go_straight=True)
+    check("make_short_video" not in runner.seen
+          and "voice_short_film" not in runner.seen
+          and "set_film_bgm" not in runner.seen,
+          f"★ 全自动开关下问候仍只读，不开放写工具：{runner.seen}")
+    runner.seen, runner.sections = [], []
+    await agent.handle(
+        "u", "c", "【全自动：不用给我看分镜，直接出片】\n你好",
+        go_straight=True,
+    )
+    check("make_short_video" not in runner.seen,
+          f"★ 旧隐藏前缀也不能把问候升级为出片：{runner.seen}")
 
     class CreateClassifier:
         async def classify(self, _message, *, history=(), fallback=None):

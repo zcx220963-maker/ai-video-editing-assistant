@@ -189,7 +189,7 @@ async def main() -> int:
                     ],
                 ),
             ]),
-            instruction="帮我做一条30秒视频，先问我要什么方向",
+            instruction="帮我做一条30秒视频，让我选字体和方向",
             case_id="planning-ask-user-exclusive-01",
             run_id="live-ask-facts",
             trace_path=str(Path(raw) / "ask-facts.jsonl"),

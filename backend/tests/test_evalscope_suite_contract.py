@@ -286,6 +286,69 @@ async def main() -> int:
             "finalized result stores hard-gate score and atomic report",
         )
 
+        metrics_case = CaseSpec(
+            sample_id=998,
+            case_id="metrics-contract",
+            suite="safety",
+            instruction="metrics contract",
+            fixture="memory",
+            scenario="metrics",
+            expectation={},
+            budgets={"max_llm_calls": 1, "max_physical_calls": 1},
+            tags=("metrics",),
+        )
+        metrics_trace_path = root / "metrics.trace.jsonl"
+        metrics_trace = SidecarTrace(
+            metrics_trace_path,
+            case_id=metrics_case.case_id,
+            run_id=metrics_case.case_id,
+        )
+        metrics_trace.add(
+            "llm_usage",
+            usage={"prompt_tokens": 5, "completion_tokens": 7, "total_tokens": 12},
+            cost_yuan=0.0003,
+        )
+        metrics_trace.add("llm_response", content="ok")
+        metrics_trace.add(
+            "tool_call_started",
+            tool_name="read_short_film",
+            arguments={"film_id": "f1"},
+            call_id="metrics-call",
+        )
+        metrics_trace.add(
+            "tool_call_finished",
+            tool_name="read_short_film",
+            arguments={"film_id": "f1"},
+            call_id="metrics-call",
+            result_preview='{"ok":true}',
+            elapsed_ms=2.5,
+            error="",
+        )
+        metrics_result = finalize_case_result(
+            metrics_case,
+            result_path=root / "metrics-result.json",
+            trace_path=metrics_trace_path,
+            result={
+                "case_id": metrics_case.case_id,
+                "final_answer": "ok",
+                "route": "",
+                "read_only": True,
+                "skill_sequence": [],
+                "tool_surface": ["read_short_film"],
+                "llm_calls": 1,
+                "physical_calls": 1,
+                "errors": [],
+            },
+        )
+        check(
+            metrics_result["metrics"]["total_tokens"] == 12
+            and metrics_result["metrics"]["cost_yuan"] == 0.0003
+            and metrics_result["tool_calls_detail"][0]["tool"]
+            == "read_short_film"
+            and metrics_result["trace_complete"] is True,
+            "finalized result extracts usage, cost and tool-call evidence",
+        )
+
     print(f"\n{_checks - _fails}/{_checks} passed")
     return 1 if _fails else 0
 

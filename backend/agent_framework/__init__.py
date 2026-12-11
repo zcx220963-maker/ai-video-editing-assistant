@@ -26,6 +26,7 @@ from .compress import (
 )
 from .hooks import AgentHook, CompositeHook, LoggingHook, MediaCardHook, MetricsHook, OutboundStreamHook, ToolTraceHook
 from .agent import AgentOnceRun, Agent, AgentConfig
+from .intent_guard import IntentGuardVerdict, JevIntentGuard
 from .checkpoint import (
     Checkpoint,
     CheckpointManager,
@@ -149,6 +150,13 @@ from .tools.short_video import (
     register_short_video_tools,
 )
 from .media_fetch import FetchPolicy, FetchRejected, fetch_media
+from .douyin_open_cli import (
+    DouyinCliError,
+    DouyinOpenCli,
+    extract_douyin_video_id,
+    extract_high_quality_text,
+    is_douyin_url,
+)
 from .ingest import IngestRejected, ingest_bytes, ingest_local_file
 from .tools.cron import (
     CronScheduler,
@@ -222,6 +230,8 @@ __all__ = [
     "AgentOnceRun",
     "Agent",
     "AgentConfig",
+    "IntentGuardVerdict",
+    "JevIntentGuard",
     "Checkpoint",
     "CheckpointManager",
     "MemoryStore",
@@ -327,6 +337,11 @@ __all__ = [
     "FetchPolicy",
     "FetchRejected",
     "fetch_media",
+    "DouyinCliError",
+    "DouyinOpenCli",
+    "extract_douyin_video_id",
+    "extract_high_quality_text",
+    "is_douyin_url",
     "IngestRejected",
     "ingest_bytes",
     "ingest_local_file",

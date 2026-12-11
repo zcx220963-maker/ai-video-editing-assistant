@@ -8,6 +8,7 @@ from __future__ import annotations
 import sys as _sys; from pathlib import Path as _Path; _sys.path.insert(0, str(_Path(__file__).resolve().parent.parent))
 
 import asyncio
+import ssl
 import sys
 
 if hasattr(sys.stdout, "reconfigure"):
@@ -20,10 +21,12 @@ from agent_framework.tools.web import (
     SearchResult,
     SearchTool,
     _extract_ddg_url,
+    canonical_fetch_url,
     duckduckgo_provider,
     ensure_safe_url,
     html_to_text,
 )
+from agent_framework.agent import _repeat_key
 
 _checks = 0
 _fails = 0
@@ -256,10 +259,12 @@ def case_ascii_url_transport() -> None:
     from agent_framework.tools import web as web_mod
 
     seen: list[str] = []
+    contexts: list[ssl.SSLContext | None] = []
     real = web_mod.urllib.request.urlopen
 
-    def spy(req, timeout=None):  # noqa: ANN001
+    def spy(req, timeout=None, **kwargs):  # noqa: ANN001
         seen.append(req.full_url)
+        contexts.append(kwargs.get("context"))
         return _FakeResp()
 
     web_mod.urllib.request.urlopen = spy
@@ -273,6 +278,12 @@ def case_ascii_url_transport() -> None:
     check("%E4%B8%AD%E5%AD%90%E6%98%9F" in seen[0], "中文路径按 UTF-8 百分号编码")
     check("a%20b%20c" in seen[1] and "%2520" not in seen[1],
           "空格被补上编码，已编码的 % 不被二次编码")
+    check(
+        len(contexts) == 2
+        and all(c is not None and c.verify_mode == ssl.CERT_REQUIRED
+                for c in contexts),
+        "HTTPS 使用 certifi CA 且保持 CERT_REQUIRED（不关闭证书校验）",
+    )
 
 
 async def main() -> None:
@@ -289,6 +300,25 @@ async def main() -> None:
     check(ensure_safe_url("http://127.0.0.1/secret").startswith("Error"), "拒绝回环地址")
     check(ensure_safe_url("http://localhost/").startswith("Error"), "拒绝 localhost")
     check(ensure_safe_url("not-a-url").startswith("Error"), "拒绝无协议 URL")
+    canonical_base = (
+        "https://github.com/realchendahuang/podcast-vault/blob/main/"
+        "episodes/001/transcript.md")
+    check(
+        canonical_fetch_url(canonical_base + "?plain=1")
+        == canonical_fetch_url(canonical_base + "?plain=1&plain=1&plain=1"),
+        "重复 plain 参数归一到同一文档",
+    )
+    check(
+        _repeat_key("fetch_url", {"url": canonical_base + "?plain=1"})
+        == _repeat_key("fetch_url",
+                       {"url": canonical_base + "?plain=1&plain=1"}),
+        "URL 变体不能绕过 fetch_url 重复熔断",
+    )
+    check(
+        _repeat_key("fetch_url", {"url": canonical_base + "?plain=1"})
+        != _repeat_key("fetch_url", {"url": canonical_base + "?page=2"}),
+        "有意义的查询参数仍保持为不同页面",
+    )
     check(ensure_safe_url("https://8.8.8.8/dns") is None, "允许公网 IP")
 
     # html_to_text

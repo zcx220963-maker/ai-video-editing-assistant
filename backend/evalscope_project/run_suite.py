@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -15,11 +16,57 @@ from .benchmark import (
 from .cases import load_suite_cases, write_case_manifest
 from .report import build_canonical_report, write_canonical_report
 from .runner import PROJECT_RUNNER, ensure_project_runner_registered
+from .trace_report import build_report
 
 
 DEFAULT_OUTPUT = Path(__file__).resolve().parent / ".runtime" / "outputs"
 DEFAULT_SIDECAR = Path(__file__).resolve().parent / ".runtime" / "sidecars"
 DEFAULT_SUITE = Path(__file__).resolve().parent / ".runtime" / "suite"
+BACKEND_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _hash_paths(paths: list[Path], *, root: Path) -> str:
+    digest = hashlib.sha256()
+    for path in sorted(
+        (item for item in paths if item.is_file()),
+        key=lambda item: item.relative_to(root).as_posix(),
+    ):
+        rel = path.relative_to(root).as_posix().encode("utf-8")
+        content = path.read_bytes()
+        digest.update(len(rel).to_bytes(8, "big"))
+        digest.update(rel)
+        digest.update(len(content).to_bytes(8, "big"))
+        digest.update(content)
+    return digest.hexdigest()
+
+
+def _provenance(manifest: dict[str, Any]) -> dict[str, Any]:
+    eval_root = BACKEND_ROOT / "evalscope_project"
+    config_root = BACKEND_ROOT / "config"
+    skills_root = BACKEND_ROOT / "examples" / "skills"
+    prompt_root = BACKEND_ROOT / "prompts"
+    eval_sources = list(eval_root.rglob("*.py")) + list(
+        eval_root.rglob("*.jsonl"))
+    registry_hashes = {
+        "capabilities": _hash_paths(
+            [config_root / "capabilities.json"], root=BACKEND_ROOT),
+        "mcp_capabilities": _hash_paths(
+            [config_root / "mcp_capabilities.json"], root=BACKEND_ROOT),
+        "routes": _hash_paths(
+            [config_root / "routes.json"], root=BACKEND_ROOT),
+        "workflows": _hash_paths(
+            list(skills_root.rglob("workflow.json")), root=BACKEND_ROOT),
+    }
+    prompt_files = list(prompt_root.rglob("*.md")) + list(
+        skills_root.rglob("SKILL.md"))
+    return {
+        "fixture_hash": str(manifest.get("suite_digest") or ""),
+        "evaluation_source_hash": _hash_paths(
+            eval_sources, root=BACKEND_ROOT),
+        "prompt_fingerprint": _hash_paths(
+            prompt_files, root=BACKEND_ROOT),
+        "registry_hashes": registry_hashes,
+    }
 
 
 def _parse_args() -> argparse.Namespace:
@@ -311,9 +358,15 @@ def main() -> int:
         sidecar_index_path=sidecar_root / "index.jsonl",
         output_root=output_root,
         cases=cases,
+        provenance=_provenance(manifest),
     )
     canonical_path = output_root / "canonical_report.json"
     write_canonical_report(canonical_path, canonical)
+    project_trace_path = build_report(
+        sidecar_root=sidecar_root,
+        output=output_root / "project_trace_report.html",
+        title="FramePilot Agent 执行链路",
+    )
     summary = {
         "evalscope_version": getattr(evalscope, "__version__", ""),
         "benchmark": PROJECT_BENCHMARK,
@@ -325,6 +378,7 @@ def main() -> int:
         "output_root": str(output_root),
         "canonical_report": str(canonical_path),
         "canonical_hash": canonical["canonical_hash"],
+        "project_trace_report": str(project_trace_path),
         "reported_cases": canonical["reported_cases"],
         "missing_cases": canonical["missing_cases"],
         "prediction_files": [str(path) for path in predictions],

@@ -84,7 +84,20 @@ async def pick(storage: Any, user_id: str, prompt: str, *, work_dir: Path,
     if row is None:
         return None
     try:
-        path = await storage.objects.localize(row["object_key"], Path(work_dir))
+        source = await storage.objects.localize(row["object_key"], Path(work_dir))
+        path = Path(source)
+        if str(row.get("kind") or "") == "video":
+            # 用户上传的是“带音乐的视频”，不是单独音频。先抽音轨再走同一条
+            # BGM 混音路径；不把整段视频交给音频 mux。
+            from open_storyline import mediaops
+            extracted = Path(work_dir) / f"{row.get('id') or 'video'}-audio.m4a"
+            Path(work_dir).mkdir(parents=True, exist_ok=True)
+            await asyncio.to_thread(
+                mediaops.ffmpeg,
+                "-i", str(source), "-vn", "-c:a", "aac", "-b:a", "192k",
+                str(extracted),
+            )
+            path = extracted
     except Exception:  # noqa: BLE001 —— 对象存储不可用不该让出片失败
         return None
     return {
@@ -115,8 +128,14 @@ async def _candidates(storage: Any, user_id: str, prompt: str, *,
             row = await storage.materials.get(force)
         except Exception:  # noqa: BLE001 —— 表查不了就当不是 id
             row = None
-        if row and str(row.get("owner_user_id") or "") == user_id \
-                and str(row.get("kind") or "") == "audio":
+        if (row and str(row.get("owner_user_id") or "") == user_id
+                and (
+                    str(row.get("kind") or "") == "audio"
+                    or (
+                        str(row.get("kind") or "") == "video"
+                        and bool(row.get("has_audio"))
+                    )
+                )):
             return [row]
         tiers: tuple[tuple[Any, str], ...] = ((ORIGIN_LIBRARY, force),)
     else:

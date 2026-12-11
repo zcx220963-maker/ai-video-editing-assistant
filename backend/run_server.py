@@ -54,12 +54,17 @@ from agent_framework.checkpoint import CheckpointManager
 from agent_framework.compress import ContextCompressor, make_llm_summarizer
 from agent_framework.context import ContextBuilder
 from agent_framework.prompts import build_prompt_library, validate_manifest
+from agent_framework.run_observation import (
+    RunObservationHook,
+    RunObservationStore,
+)
 from agent_framework.agent import _refresh_prompt_texts as refresh_prompt_texts
 from agent_framework.ask_gate import refresh_prompt_texts as refresh_ask_gate_texts
 from agent_framework.ask_user import AskUserTool
 from agent_framework.consumer import CHAT_TOPIC
 from agent_framework.identity import session_key
 from agent_framework.intent_router import LLMIntentClassifier
+from agent_framework.intent_guard import JevIntentGuard
 from agent_framework.heartbeat import Heartbeat
 from agent_framework.hooks import (
     ApprovalHook,
@@ -534,8 +539,14 @@ def build_runtime(
     # PlanCardHook 把候选计划回投成计划卡（并让当轮 assistant 行带住它，刷新能重放），
     # PlanReconcileHook 在事后算「批准的计划 vs 实际调用」的偏差（只观测不拦截），
     # 均不受 observability 开关限制；Logging/Metrics 才是纯观测。
+    run_observations = RunObservationStore(
+        BACKEND_ROOT / ".runtime" / "run-observations")
     hook_list: list = [OutboundStreamHook(mq), MediaCardHook(mq, storage=storage),
                        ToolTraceHook(mq),
+                       RunObservationHook(
+                           run_observations,
+                           model_name=str(getattr(llm, "model", "") or ""),
+                       ),
                        VideoProgressHook(mq),
                        PlanCardHook(mq, cp_mgr=checkpoint), PlanReconcileHook(mq), ApprovalHook(mq)]
     # 配额：用量落库 + 超限拦截。钩子**无条件挂上**——上限改成按身份热读（页面→env→启动参数），
@@ -569,6 +580,7 @@ def build_runtime(
         memory_store=memory_store,
         graph_memory=graph_memory,
         intent_classifier=LLMIntentClassifier(llm),
+        intent_guard=JevIntentGuard(fallback_llm=llm),
     )
 
     # ---- Agent Team：消息中心 / 任务板 / 常驻子 Agent 池 ----
@@ -1008,6 +1020,7 @@ def build_runtime(
         quota_limit=quota_limit,
         quota_window=quota_window,
         graph_memory=graph_memory,
+        run_observations=run_observations,
     )
     app.state.graph_memory = graph_memory
     return Runtime(
@@ -1139,7 +1152,11 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> None:
     import uvicorn
+    from agent_framework.eval_dashboard import ensure_eval_dashboard
 
+    # The judge fallback is an explicit production policy. Direct test/eval
+    # processes do not pass through run_server and therefore remain offline.
+    os.environ.setdefault("JUDGE_MAIN_LLM_FALLBACK", "1")
     args = parse_args()
     print(f"装配中：MQ={args.mq} storage={args.storage}")
     runtime = build_runtime(
@@ -1201,7 +1218,26 @@ def main() -> None:
           f"GET /health, GET /sessions, GET /whoami, GET /convs)")
     print(f"按链接取料：上限 {args.max_fetch_mb}MB | yt-dlp 兜底 "
           f"{'启用' if not args.no_ytdlp else '已禁用（--no-ytdlp）'}")
-    uvicorn.run(runtime.app, host=args.host, port=args.port)
+    dashboard = None
+    try:
+        dashboard = ensure_eval_dashboard(BACKEND_ROOT)
+        runtime.app.state.eval_dashboard = dashboard
+        runtime.app.state.eval_dashboard_error = ""
+        print(
+            "评测面板: "
+            + ("复用已有 EvalScope 服务" if dashboard.reused
+               else "已启动 EvalScope 服务")
+            + " http://127.0.0.1:9011/dashboard"
+        )
+    except Exception as exc:  # noqa: BLE001 - 评测面板不可用不阻断主服务
+        runtime.app.state.eval_dashboard = None
+        runtime.app.state.eval_dashboard_error = str(exc)
+        _warn(f"EvalScope 评测面板未启动（主服务继续）：{exc}")
+    try:
+        uvicorn.run(runtime.app, host=args.host, port=args.port)
+    finally:
+        if dashboard is not None:
+            dashboard.stop()
 
 
 if __name__ == "__main__":

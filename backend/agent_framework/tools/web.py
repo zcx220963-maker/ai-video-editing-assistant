@@ -22,6 +22,7 @@ import json
 import os
 import re
 import socket
+import ssl
 import threading
 import time
 import urllib.error
@@ -197,6 +198,41 @@ def _ascii_url(url: str) -> str:
     return urllib.parse.quote(url, safe=":/?&=%#[]@!$'()*+,;~-_.")
 
 
+def canonical_fetch_url(url: str) -> str:
+    """Stable document identity used by repeat protection.
+
+    Presentation-only query variants and duplicate key/value pairs must map to
+    the same page. Meaningful parameters and distinct paths remain distinct.
+    """
+    raw = str(url or "").strip()
+    try:
+        parts = urllib.parse.urlsplit(raw)
+    except ValueError:
+        return raw
+    if not parts.scheme or not parts.netloc:
+        return raw
+    drop = {"plain", "fbclid", "gclid", "mc_cid", "mc_eid"}
+    pairs: list[tuple[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for key, value in urllib.parse.parse_qsl(
+            parts.query, keep_blank_values=True):
+        low = key.lower()
+        if low in drop or low.startswith("utm_"):
+            continue
+        pair = (key, value)
+        if pair not in seen:
+            seen.add(pair)
+            pairs.append(pair)
+    pairs.sort()
+    path = parts.path or "/"
+    if len(path) > 1 and path.endswith("/"):
+        path = path.rstrip("/")
+    return urllib.parse.urlunsplit((
+        parts.scheme.lower(), parts.netloc.lower(), path,
+        urllib.parse.urlencode(pairs, doseq=True), "",
+    ))
+
+
 def _decode_body(raw: bytes, encoding: str, limit: int) -> tuple[bytes, bool]:
     """按 Content-Encoding 还原字节 → (正文, 是否因预算被截)。
 
@@ -251,8 +287,18 @@ def default_transport(url: str, max_bytes: int, timeout: float, *,
     hdrs = {"User-Agent": USER_AGENT, "Accept-Encoding": "gzip, deflate",
             **(headers or {})}
     req = urllib.request.Request(_ascii_url(url), headers=hdrs, data=data)
+    kwargs: dict[str, Any] = {"timeout": timeout}
+    if req.type.lower() == "https":
+        # Windows/Python distributions do not always have a usable system CA
+        # directory. The project already ships certifi through the OpenAI SDK;
+        # use its bundle instead of disabling certificate verification.
+        try:
+            import certifi  # noqa: PLC0415 - optional fallback remains valid
+            kwargs["context"] = ssl.create_default_context(cafile=certifi.where())
+        except Exception:  # noqa: BLE001 - fall back to the interpreter's store
+            kwargs["context"] = ssl.create_default_context()
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 (scheme 已校验)
+        with urllib.request.urlopen(req, **kwargs) as resp:  # noqa: S310 (scheme 已校验)
             f = _read_budget(resp, max_bytes, resp.headers.get("Content-Encoding", ""))
             f.content_type = resp.headers.get("Content-Type", "")
             f.status = resp.status
@@ -765,12 +811,15 @@ def deepseek_provider(query: str, max_results: int, timeout: float = 20.0,
     return out
 
 
-async def deepseek_auto_key() -> str:
+async def deepseek_auto_key(user_id: str = "") -> str:
     """没另配搜索后端时，模型密钥能不能直接拿来调 DeepSeek Search / Fetch → 那把 key（不能就空串）。
 
     条件只有一个：这位用户的主模型地址是 api.deepseek.com（同一个账号、同一种鉴权）。
     别家的模型 key 不许往 DeepSeek 发——那等于把 key 交到别人家门口。
     环境变量 ``WEB_TOOLS_DEEPSEEK=0`` 关掉这一路（回到免 key 回落链）。
+
+    ``user_id`` 给 HTTP 设置页自检用：那条请求没有 Agent 执行上下文，必须显式传
+    当前登录身份，否则会误读进程级回落 key，导致“设置页测试通过、实际工具失败”。
     """
     if os.environ.get("WEB_TOOLS_DEEPSEEK", "1").strip().lower() in ("0", "false", "no"):
         return ""
@@ -778,10 +827,12 @@ async def deepseek_auto_key() -> str:
     from ..secrets import resolve_api_key, resolve_model_base
     llm = get_default_llm()
     _model, base = await resolve_model_base(fallback_model=llm.model,
-                                            fallback_base=llm.base_url)
+                                            fallback_base=llm.base_url,
+                                            user_id=user_id)
     if "api.deepseek.com" not in (base or "").lower():
         return ""
-    key, _source = await resolve_api_key(fallback=getattr(llm, "api_key", "") or "")
+    key, _source = await resolve_api_key(
+        user_id, fallback=getattr(llm, "api_key", "") or "")
     return key
 
 
@@ -1102,6 +1153,10 @@ class SearchTool(Tool):
 
     后端按「注入的 provider → 前端「设置」/环境变量配的搜索 API → 免 key 回落链」
     的顺序解析，**每次调用现读**——用户刚在页面上填了 key 不必重启任何进程。
+
+    模型走 DeepSeek 时默认沿用同一把模型密钥调用官方 Search。若这把密钥失效、
+    余额不足或官方检索暂时不可用，工具会明确标注原因并回落到免 key 链；如果显式
+    配置了第三方搜索后端，则尊重用户选择，不擅自换后端。
     """
 
     def __init__(self, provider: SearchProvider | None = None, timeout: float = 20.0,
@@ -1217,19 +1272,21 @@ class SearchTool(Tool):
         try:
             out = await asyncio.to_thread(runner, query, max_results)
         except DeepSeekToolError as e:
-            if e.status in (401, 402):
-                return f"Error: {e}"
             if label != DEEPSEEK_AUTO_LABEL:
                 return f"Error: 搜索失败（DeepSeek HTTP {e.status}）: {e}"
-            # 沿用模型密钥那一路出了岔子（限流、超时、服务端错）：退回免 key 回落链，
-            # 别让一次检索因为换了后端就整个失败。
-            note = f"（DeepSeek 检索这一次没成：HTTP {e.status}，已改用免 key 回落链）\n"
+            # 沿用模型密钥那一路出了岔子（密钥失效、余额不足、限流、超时、服务端错）：
+            # 退回免 Key 链。尤其 401/402 不能把整个搜索功能判死——模型密钥和搜索
+            # 服务可能不同账单，免 Key 链仍可能给出可用结果。原因必须写进回执，
+            # 避免用户误以为免费链就是 DeepSeek 结果。
+            note = (f"（DeepSeek 检索没成：HTTP {e.status}，{e}；"
+                    "已改用免 key 回落链）\n")
             label = "免 key 回落链"
             try:
                 out = await asyncio.to_thread(
                     lambda: auto_provider(query, max_results, self.timeout, self._transport))
             except Exception as e2:  # noqa: BLE001
-                return f"Error: 搜索失败: {e2}"
+                return (f"Error: DeepSeek 检索失败（HTTP {e.status}: {e}），"
+                        f"免 key 回落链也不可用: {e2}")
         except Exception as e:  # noqa: BLE001
             return f"Error: 搜索失败: {e}"
         refusal = provider_refusal(out)

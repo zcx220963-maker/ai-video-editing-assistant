@@ -277,7 +277,7 @@ async def test_schema_static() -> None:
 
     enums = {"messages.role": ("user", "assistant"),
              "materials.kind": ("video", "audio", "image"),
-             "materials.origin": ("upload", "library", "bgm", "url", "render", "art"),
+             "materials.origin": ("upload", "library", "chat", "bgm", "url", "render", "art"),
              "render_jobs.status": ("queued", "running", "done", "failed"),
              "checkpoints.status": ("running", "completed", "failed", "superseded",
                                     "awaiting_approval", "cancelled"),

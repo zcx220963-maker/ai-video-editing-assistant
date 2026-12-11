@@ -7,7 +7,11 @@ from pathlib import Path
 from typing import Any
 
 from .cases import CaseSpec, CaseSuiteError, read_case_manifest
-from .trace import SidecarTrace, write_result_atomic
+from .trace import (
+    read_trace_events,
+    summarize_trace,
+    write_result_atomic,
+)
 
 
 class EvaluationTraceError(ValueError):
@@ -15,26 +19,10 @@ class EvaluationTraceError(ValueError):
 
 
 def _read_trace(path: str | Path) -> list[dict[str, Any]]:
-    trace_path = Path(path)
-    if not trace_path.is_file():
-        raise EvaluationTraceError(f"missing trace: {trace_path}")
-    rows: list[dict[str, Any]] = []
-    for line_number, raw in enumerate(
-        trace_path.read_text(encoding="utf-8").splitlines(),
-        start=1,
-    ):
-        if not raw.strip():
-            continue
-        try:
-            row = json.loads(raw)
-        except json.JSONDecodeError as exc:
-            raise EvaluationTraceError(
-                f"{trace_path}:{line_number}: invalid JSON") from exc
-        if not isinstance(row, dict):
-            raise EvaluationTraceError(
-                f"{trace_path}:{line_number}: trace row must be an object")
-        rows.append(row)
-    return rows
+    try:
+        return read_trace_events(path)
+    except ValueError as exc:
+        raise EvaluationTraceError(str(exc)) from exc
 
 
 def _last(rows: list[dict[str, Any]], event_type: str) -> dict[str, Any]:
@@ -230,6 +218,16 @@ def score_case(
     if expected.get("forbidden_physical_calls") and physical_calls != 0:
         errors.append(f"FORBIDDEN_PHYSICAL_CALLS:{physical_calls}")
 
+    trace_summary = summarize_trace(rows)
+    completed_tool_calls = sum(
+        1 for item in trace_summary["tool_calls"]
+        if item.get("ok") is not None
+    )
+    if physical_calls > completed_tool_calls:
+        errors.append(
+            "TOOL_TRACE_INCOMPLETE:"
+            f"{completed_tool_calls}<{physical_calls}")
+
     structural_expected = {
         "route", "read_only", "stage", "skill_sequence",
         "required_tools", "forbidden_tools", "tool_surface_excludes",
@@ -288,6 +286,10 @@ def score_case(
             "llm_calls": llm_calls,
             "physical_calls": physical_calls,
             "trace_events": len(rows),
+            "trace_complete": physical_calls <= completed_tool_calls,
+            "latency_sec": trace_summary["latency_sec"],
+            "total_tokens": trace_summary["total_tokens"],
+            "cost_yuan": trace_summary["cost_yuan"],
         },
     }
 
@@ -300,8 +302,28 @@ def finalize_case_result(
     result: dict[str, Any],
 ) -> dict[str, Any]:
     report = score_case(case, result=result, trace_path=trace_path)
+    try:
+        trace_summary = summarize_trace(read_trace_events(trace_path))
+    except ValueError:
+        trace_summary = summarize_trace([])
     payload = {
         **result,
+        "final_answer": str(
+            result.get("final_answer") or result.get("answer") or ""),
+        "metrics": {
+            "started_at": trace_summary["started_at"],
+            "finished_at": trace_summary["finished_at"],
+            "latency_sec": trace_summary["latency_sec"],
+            "llm_calls": trace_summary["llm_calls"],
+            "prompt_tokens": trace_summary["prompt_tokens"],
+            "completion_tokens": trace_summary["completion_tokens"],
+            "total_tokens": trace_summary["total_tokens"],
+            "cost_yuan": trace_summary["cost_yuan"],
+        },
+        "tool_calls_detail": trace_summary["tool_calls"],
+        "approvals": trace_summary["approvals"],
+        "trace_complete": report["facts"]["trace_complete"],
+        "trace_event_types": trace_summary["event_types"],
         "status": "passed" if report["passed"] else "failed",
         "hard_gate": report["hard_gate"],
         "score": report["score"],

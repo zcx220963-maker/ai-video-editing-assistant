@@ -5,9 +5,9 @@
     {
       "id": "storyline.asr",
       "tool": "asr",
-      "description": "Storyline MCP capability: asr",
+      "description": "Transcribe media audio into timestamped ASR segments.",
       "use_when": [
-        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+        "Use when the selected workflow needs transcript text or spoken segments."
       ],
       "avoid_when": [
         "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
@@ -42,9 +42,9 @@
     {
       "id": "storyline.check_film",
       "tool": "check_film",
-      "description": "Storyline MCP capability: check_film",
+      "description": "Check a complete shot plan and report errors, warnings and undetermined facts.",
       "use_when": [
-        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+        "Use as a system self-check before a film plan is accepted or rendered."
       ],
       "avoid_when": [
         "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
@@ -79,9 +79,9 @@
     {
       "id": "storyline.check_shot_code",
       "tool": "check_shot_code",
-      "description": "Storyline MCP capability: check_shot_code",
+      "description": "Validate one generated TSX shot before it is committed.",
       "use_when": [
-        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+        "Use as a system preflight for import, purity and declared-field checks."
       ],
       "avoid_when": [
         "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
@@ -116,9 +116,9 @@
     {
       "id": "storyline.correct_transcript",
       "tool": "correct_transcript",
-      "description": "Storyline MCP capability: correct_transcript",
+      "description": "Correct ASR text while preserving segment ids and timestamps.",
       "use_when": [
-        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+        "Use after ASR when transcript typos or names must be repaired."
       ],
       "avoid_when": [
         "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
@@ -153,9 +153,9 @@
     {
       "id": "storyline.dag_contract",
       "tool": "dag_contract",
-      "description": "Storyline MCP capability: dag_contract",
+      "description": "Return the Storyline node DAG, dependencies and merge semantics.",
       "use_when": [
-        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+        "Use only for system discovery, diagnostics or contract validation."
       ],
       "avoid_when": [
         "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
@@ -190,9 +190,9 @@
     {
       "id": "storyline.filter_clips",
       "tool": "filter_clips",
-      "description": "Storyline MCP capability: filter_clips",
+      "description": "Filter analyzed clips against the user's content requirements.",
       "use_when": [
-        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+        "Use when the workflow must select relevant clips before grouping."
       ],
       "avoid_when": [
         "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
@@ -227,9 +227,9 @@
     {
       "id": "storyline.generate_ai_transition",
       "tool": "generate_ai_transition",
-      "description": "Storyline MCP capability: generate_ai_transition",
+      "description": "Generate transition clips between adjacent groups.",
       "use_when": [
-        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+        "Use before an AI-transition timeline render."
       ],
       "avoid_when": [
         "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
@@ -264,9 +264,9 @@
     {
       "id": "storyline.generate_script",
       "tool": "generate_script",
-      "description": "Storyline MCP capability: generate_script",
+      "description": "Generate narration and grouped script content from selected clips.",
       "use_when": [
-        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+        "Use when a selected or supplied script is needed before voice or timeline."
       ],
       "avoid_when": [
         "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
@@ -301,9 +301,9 @@
     {
       "id": "storyline.generate_voiceover",
       "tool": "generate_voiceover",
-      "description": "Storyline MCP capability: generate_voiceover",
+      "description": "Generate narration audio for grouped script segments.",
       "use_when": [
-        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+        "Use when the timeline needs synthesized voiceover audio."
       ],
       "avoid_when": [
         "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
@@ -338,9 +338,9 @@
     {
       "id": "storyline.group_clips",
       "tool": "group_clips",
-      "description": "Storyline MCP capability: group_clips",
+      "description": "Group selected clips into an ordered narrative structure.",
       "use_when": [
-        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+        "Use when clips must be sequenced before script or timeline planning."
       ],
       "avoid_when": [
         "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
@@ -375,9 +375,9 @@
     {
       "id": "storyline.load_media",
       "tool": "load_media",
-      "description": "Storyline MCP capability: load_media",
+      "description": "Resolve material ids into media metadata and workspace references.",
       "use_when": [
-        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+        "Use at the start of any material-based editing workflow."
       ],
       "avoid_when": [
         "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
@@ -412,9 +412,9 @@
     {
       "id": "storyline.patch_video",
       "tool": "patch_video",
-      "description": "Storyline MCP capability: patch_video",
+      "description": "Apply precise pointer-based edits to an existing rendered timeline.",
       "use_when": [
-        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+        "Use for localized subtitle, clip, overlay or voice changes without a full rerender."
       ],
       "avoid_when": [
         "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
@@ -449,9 +449,9 @@
     {
       "id": "storyline.plan_timeline",
       "tool": "plan_timeline",
-      "description": "Storyline MCP capability: plan_timeline",
+      "description": "Plan a standard timeline from clips, script, voice and BGM.",
       "use_when": [
-        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+        "Use for the base timeline path."
       ],
       "avoid_when": [
         "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
@@ -486,9 +486,9 @@
     {
       "id": "storyline.plan_timeline_ai_transition",
       "tool": "plan_timeline_ai_transition",
-      "description": "Storyline MCP capability: plan_timeline_ai_transition",
+      "description": "Plan a timeline that includes generated AI transitions.",
       "use_when": [
-        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+        "Use when AI transition clips are part of the approved edit."
       ],
       "avoid_when": [
         "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
@@ -523,9 +523,9 @@
     {
       "id": "storyline.plan_timeline_pro",
       "tool": "plan_timeline_pro",
-      "description": "Storyline MCP capability: plan_timeline_pro",
+      "description": "Plan a timeline with recommended transitions and caption styling.",
       "use_when": [
-        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+        "Use when advanced timeline styling is requested."
       ],
       "avoid_when": [
         "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
@@ -560,9 +560,9 @@
     {
       "id": "storyline.preview_caption",
       "tool": "preview_caption",
-      "description": "Storyline MCP capability: preview_caption",
+      "description": "Render a caption-style preview image.",
       "use_when": [
-        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+        "Use from the system preview endpoint, not as a general writing tool."
       ],
       "avoid_when": [
         "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
@@ -597,9 +597,9 @@
     {
       "id": "storyline.preview_shot",
       "tool": "preview_shot",
-      "description": "Storyline MCP capability: preview_shot",
+      "description": "Render representative still frames and describe their visible content.",
       "use_when": [
-        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+        "Use as a system self-check before committing a generated shot."
       ],
       "avoid_when": [
         "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
@@ -634,9 +634,9 @@
     {
       "id": "storyline.preview_voice",
       "tool": "preview_voice",
-      "description": "Storyline MCP capability: preview_voice",
+      "description": "Synthesize a short voice sample for a selected voice profile.",
       "use_when": [
-        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+        "Use from the system voice-preview endpoint."
       ],
       "avoid_when": [
         "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
@@ -671,9 +671,9 @@
     {
       "id": "storyline.read_node_history",
       "tool": "read_node_history",
-      "description": "Storyline MCP capability: read_node_history",
+      "description": "Read a previously materialized node artifact from the Storyline store.",
       "use_when": [
-        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+        "Use only when a downstream workflow needs an existing upstream artifact."
       ],
       "avoid_when": [
         "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
@@ -708,9 +708,9 @@
     {
       "id": "storyline.render_status",
       "tool": "render_status",
-      "description": "Storyline MCP capability: render_status",
+      "description": "Read render job status, progress and final output references.",
       "use_when": [
-        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+        "Use to poll long-running render jobs."
       ],
       "avoid_when": [
         "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
@@ -745,9 +745,9 @@
     {
       "id": "storyline.render_video",
       "tool": "render_video",
-      "description": "Storyline MCP capability: render_video",
+      "description": "Render an approved timeline into a playable video.",
       "use_when": [
-        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+        "Use at the final material-video output stage."
       ],
       "avoid_when": [
         "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
@@ -782,9 +782,9 @@
     {
       "id": "storyline.render_web",
       "tool": "render_web",
-      "description": "Storyline MCP capability: render_web",
+      "description": "Render HTML, CSS, JavaScript or a URL into a video.",
       "use_when": [
-        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+        "Use for standalone web or dashboard animation output."
       ],
       "avoid_when": [
         "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
@@ -819,9 +819,9 @@
     {
       "id": "storyline.script_template_rec",
       "tool": "script_template_rec",
-      "description": "Storyline MCP capability: script_template_rec",
+      "description": "Recommend narration structure templates from analyzed clips.",
       "use_when": [
-        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+        "Use before script generation when a narrative template is needed."
       ],
       "avoid_when": [
         "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
@@ -856,9 +856,9 @@
     {
       "id": "storyline.search_media",
       "tool": "search_media",
-      "description": "Storyline MCP capability: search_media",
+      "description": "Search the material library by content, kind and user ownership.",
       "use_when": [
-        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+        "Use when the user has not supplied all required material ids."
       ],
       "avoid_when": [
         "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
@@ -893,9 +893,9 @@
     {
       "id": "storyline.select_BGM",
       "tool": "select_BGM",
-      "description": "Storyline MCP capability: select_BGM",
+      "description": "Select background music matching the request and available material library.",
       "use_when": [
-        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+        "Use before timeline planning when background music is required."
       ],
       "avoid_when": [
         "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
@@ -930,9 +930,9 @@
     {
       "id": "storyline.speech_rough_cut",
       "tool": "speech_rough_cut",
-      "description": "Storyline MCP capability: speech_rough_cut",
+      "description": "Build rough spoken-content clips from ASR segments.",
       "use_when": [
-        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+        "Use after ASR when speech-driven rough cuts are required."
       ],
       "avoid_when": [
         "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
@@ -967,9 +967,9 @@
     {
       "id": "storyline.split_shots",
       "tool": "split_shots",
-      "description": "Storyline MCP capability: split_shots",
+      "description": "Split loaded media into scene or shot clips.",
       "use_when": [
-        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+        "Use before clip understanding, filtering or grouping."
       ],
       "avoid_when": [
         "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
@@ -1004,9 +1004,9 @@
     {
       "id": "storyline.text_rec",
       "tool": "text_rec",
-      "description": "Storyline MCP capability: text_rec",
+      "description": "Recommend caption or text-effect styles for grouped clips.",
       "use_when": [
-        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+        "Use before professional timeline planning when text styling decisions are needed."
       ],
       "avoid_when": [
         "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
@@ -1041,9 +1041,9 @@
     {
       "id": "storyline.transition_rec",
       "tool": "transition_rec",
-      "description": "Storyline MCP capability: transition_rec",
+      "description": "Recommend transition styles for grouped clips.",
       "use_when": [
-        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+        "Use before professional timeline planning when transition decisions are needed."
       ],
       "avoid_when": [
         "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
@@ -1078,9 +1078,9 @@
     {
       "id": "storyline.understand_clips",
       "tool": "understand_clips",
-      "description": "Storyline MCP capability: understand_clips",
+      "description": "Analyze clips and produce visual/content captions.",
       "use_when": [
-        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+        "Use after shot splitting and before filtering or grouping."
       ],
       "avoid_when": [
         "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."
@@ -1115,9 +1115,9 @@
     {
       "id": "storyline.write_short_shots",
       "tool": "write_short_shots",
-      "description": "Storyline MCP capability: write_short_shots",
+      "description": "Write shot code, validate rendered stills and persist a short-film project.",
       "use_when": [
-        "The real Storyline MCP server exposes this tool and the current Stage or system policy requires it."
+        "Use only inside the atomic short-film system workflow."
       ],
       "avoid_when": [
         "The MCP server is disconnected or the tool is outside the selected Stage/tool surface."

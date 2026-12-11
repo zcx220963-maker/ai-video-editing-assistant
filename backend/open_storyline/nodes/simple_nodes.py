@@ -39,6 +39,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from agent_framework.graph_memory.events import creative_revision_hash
 from agent_framework.orchestration import BaseNode, NodeConfig, NodeState
 
 from ..simple import deliver, kernel, pipeline, project, showrunner
@@ -90,7 +91,7 @@ class PlanShortFilmNode(_ShortFilmNode):
         "把一句话变成一份**分镜表**：片名、整片画法基调、每镜多长、每镜画什么、用什么技术。"
         "不渲染，几十秒。**镜数与镜长由模型按内容定**，不由公式算。"
         "拿到 `plan` 后：要给用户看讲法就直接列 `shots`；要出片就调 "
-        "`write_short_shots`（它会把 plan 从 Store 里读出来，不用你重传）。"
+        "`make_short_video`，把 `plan` 原样传入 `scenes`。"
     )
     required_nodes: list[str] = []
     # 没有上游：这是这条线的起点。
@@ -203,7 +204,11 @@ class WriteShortShotsNode(_ShortFilmNode):
             voice=bool(inputs.get("voice", True)), scenes=scenes,
             bgm_path=(_picked or {}).get("path"))
 
-        film_id = project.new_id()
+        film_id = project.main_film_id(user_id, conv_id)
+        version_hash = creative_revision_hash(
+            plan=got.get("plan") or {}, shot_code=got.get("code") or "",
+            timeline=got.get("secs") or [])
+        version_id = f"ver-{version_hash[:24]}"
         try:
             project.save(film_id, code=got["code"], prompt=prompt, seconds=seconds,
                          aspect=aspect, fps=kernel.DEFAULT_FPS, plan=got["plan"],
@@ -211,7 +216,9 @@ class WriteShortShotsNode(_ShortFilmNode):
                          bodies=got["bodies"], audit=got.get("audit") or {},
                          coverage=got.get("coverage") or {}, calls=got["calls"],
                          rewritten=got.get("rewritten"),
-                         fallback=got.get("fallback"), mode=got.get("mode") or "")
+                         fallback=got.get("fallback"), mode=got.get("mode") or "",
+                         owner_user_id=user_id, conversation_id=conv_id,
+                         version_id=version_id, version_hash=version_hash)
             (project.dir_of(film_id) / "film.tsx").write_text(got["code"],
                                                               encoding="utf-8")
         except OSError:
@@ -258,7 +265,7 @@ class WriteShortShotsNode(_ShortFilmNode):
                         final_track=track,
                         bgm=bgm_meta,
                     )
-                    project.update(film_id, **bundle)
+                    project.update(film_id, user_id=user_id, **bundle)
                     audio_name = "audio.m4a"
             except Exception as exc:  # noqa: BLE001 —— 音轨失败不该拦写镜
                 audio_error = f"{type(exc).__name__}: {exc}"
@@ -316,7 +323,10 @@ class RenderShortFilmNode(_ShortFilmNode):
         film_id = str(inputs.get("film_id") or (up or {}).get("film_id") or "").strip()
         if not film_id:
             raise ValueError("没有工程：先调 write_short_shots，或传 film_id")
-        proj = project.load(film_id)
+        try:
+            proj = project.load(film_id, user_id=user_id)
+        except PermissionError as exc:
+            raise ValueError("影片不属于当前用户") from exc
         # 渲 + 合音轨 + 上传**只有一份实现**（`pipeline.render_and_publish`）：
         # 这段原来在 HTTP、原生工具、节点里各抄了一遍，改一处忘另一处。
         got = await pipeline.render_and_publish(

@@ -56,7 +56,7 @@ def artifact_contract_for_spec(
     spec: CapabilitySpec,
 ) -> ArtifactContract | None:
     contract = _ARTIFACT_CONTRACTS.get(spec.id)
-    if contract is None and not spec.read_only:
+    if contract is None:
         return ArtifactContract(spec.id, (), kind="result")
     return contract
 

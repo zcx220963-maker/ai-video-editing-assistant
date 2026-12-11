@@ -110,6 +110,38 @@ def case_approval_cannot_disappear() -> None:
           "审批卡提供明确的「取消等待任务」出口")
 
 
+def case_terminal_approval_is_invalidated() -> None:
+    print("\n=== ③c 任务结束/取消后，旧审批卡必须失效 ===")
+    check("function invalidateApprovalCard(" in TEXT,
+          "存在统一的审批卡失效入口")
+    helper = body("invalidateApprovalCard")
+    check('row.card.state = "expired"' in helper
+          and 'questionCard.value = null' in helper
+          and "restoreParkedCard()" in helper,
+          "失效时封口审批气泡、撤掉可见卡并恢复有效的让位卡")
+
+    for name, label in (
+        ("checkActiveRun", "冷启动/切会话对账"),
+        ("syncActiveApproval", "周期审批对账"),
+    ):
+        fn = body(name)
+        check('invalidateApprovalCard(cid, "", { clearParked: true })' in fn,
+              f"{label}：服务端没有待审批 run 时撤掉旧卡")
+
+    decide = body("decideApproval")
+    check("r.status === 404 || r.status === 409" in decide
+          and "invalidateApprovalCard(cid, card.run_id" in decide,
+          "确认时发现任务已结束/已处理 → 自动撤卡，不展示可继续点击的 409 错误")
+    cancel = body("qCancelApproval")
+    check("r.status === 404 || r.status === 409" in cancel
+          and "invalidateApprovalCard(cid, runId" in cancel,
+          "取消时发现任务已结束/已处理 → 自动撤卡")
+
+    bubble = body("approvalBubble")
+    check('"expired", "dismissed"' in bubble,
+          "过期或已取消的审批气泡不会被后续重放重新激活")
+
+
 def case_queue_is_per_conversation() -> None:
     print("\n=== ④ 队列不跨会话：切走就清（服务端挂起态会补弹回来） ===")
     conv = body("openConv")
@@ -140,6 +172,7 @@ def main() -> int:
     case_same_question_not_rebuilt()
     case_restore_points()
     case_approval_cannot_disappear()
+    case_terminal_approval_is_invalidated()
     case_queue_is_per_conversation()
     case_signature_uses_frame_run()
     print("\n" + ("全部通过" if not _fails else f"有 {_fails} 项未通过"), flush=True)

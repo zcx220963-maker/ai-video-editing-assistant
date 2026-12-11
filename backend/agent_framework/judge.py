@@ -27,6 +27,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import os
 import re
 import urllib.error
@@ -89,14 +90,23 @@ def _cfg() -> dict[str, str] | None:
     return {"base": base, "model": model, "key": key}
 
 
-def _post_systemone(cfg: dict[str, str], state: Any,
-                    questions: dict[str, Any], timeout: float) -> float | None:
-    """TypeSafe /v1/systemone 端点;返回 Noul 概率(0-1),失败 → None。
+def _main_llm_fallback_enabled() -> bool:
+    """Whether an unavailable judge may fall back to the main model.
 
-    请求体:{model, state, questions}。state 是待裁决的内容(结构化 object 或文本),
-    questions 是 {id: {type:"noul", instructions, criteria}} 的映射。响应里每个 question
-    返回 {type:"noul", noul: 0~1}。Noul 无独立 confidence——概率本身就是确信度。
+    The fallback is useful in the production service, but it must be an explicit
+    deployment decision. Tests, notebooks, and offline evaluation otherwise risk
+    making an unintended paid model call merely by constructing an Agent.
     """
+    return os.environ.get(
+        "JUDGE_MAIN_LLM_FALLBACK", "").strip().lower() in {
+        "1", "true", "yes", "on",
+    }
+
+
+def _post_systemone_raw(cfg: dict[str, str], state: Any,
+                        questions: dict[str, Any],
+                        timeout: float) -> dict[str, dict[str, Any]] | None:
+    """调用 /v1/systemone，并按请求问题名返回原始 typed answers。"""
     body = json.dumps({
         "model": cfg["model"],
         "state": state,
@@ -110,17 +120,123 @@ def _post_systemone(cfg: dict[str, str], state: Any,
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             data = json.load(resp)
         answers = data.get("answers") or {}
-        ans = answers.get("violation") or {}
-        if ans.get("type") != "noul":
+        if not isinstance(answers, dict):
             return None
-        return float(ans.get("noul", 0.0))
+        parsed: dict[str, dict[str, Any]] = {}
+        for key in questions:
+            ans = answers.get(key)
+            if isinstance(ans, dict):
+                parsed[str(key)] = ans
+        return parsed or None
     except Exception as exc:  # noqa: BLE001 - 判断模型任何故障都不阻塞交付
-        logger.warning("判断模型调用失败(退回词面判据):%s", exc)
+        logger.warning("判断模型调用失败(退回安全路径):%s", exc)
         return None
+
+
+def _post_systemone_answers(cfg: dict[str, str], state: Any,
+                            questions: dict[str, Any],
+                            timeout: float) -> dict[str, float] | None:
+    """兼容收尾守卫：从多问题响应中提取合法 Noul 概率。"""
+    raw = _post_systemone_raw(cfg, state, questions, timeout)
+    if raw is None:
+        return None
+    try:
+        parsed: dict[str, float] = {}
+        for key, ans in raw.items():
+            if ans.get("type") != "noul":
+                continue
+            try:
+                value = float(ans.get("noul", 0.0))
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(value) and 0.0 <= value <= 1.0:
+                parsed[str(key)] = value
+        return parsed or None
+    except Exception as exc:  # noqa: BLE001 - 判断模型任何故障都不阻塞交付
+        logger.warning("判断模型响应解析失败(退回安全路径):%s", exc)
+        return None
+
+
+def _post_systemone(cfg: dict[str, str], state: Any,
+                    questions: dict[str, Any], timeout: float) -> float | None:
+    """兼容旧收尾守卫:只读取 ``violation`` 这一项的概率。"""
+    answers = _post_systemone_answers(cfg, state, questions, timeout)
+    return None if answers is None else answers.get("violation")
+
+
+async def probe_noul(
+    questions: dict[str, Any],
+    *,
+    state: Any,
+    timeout: float = _DEFAULT_TIMEOUT,
+    user_id: str = "",
+) -> dict[str, float] | None:
+    """按当前身份调用 Jev 的多问题 Noul 探针。
+
+    这里不回落到主 LLM：意图守卫需要独立的 Jev 第二意见；未配置或故障时由
+    调用方安全回落，而不是暗中再消耗一次主模型调用。
+    """
+    if not questions:
+        return None
+    uid = user_id or current_user_id()
+    cfg = await _cfg_for(uid)
+    if cfg is None:
+        return None
+    return await asyncio.to_thread(
+        _post_systemone_answers, cfg, state, questions, timeout)
+
+
+async def probe_choice(
+    question_id: str,
+    question: dict[str, Any],
+    *,
+    state: Any,
+    timeout: float = _DEFAULT_TIMEOUT,
+    user_id: str = "",
+) -> dict[str, Any] | None:
+    """调用 Choice 单标签问题，返回 ``choice/confidence/probabilities``。"""
+    uid = user_id or current_user_id()
+    cfg = await _cfg_for(uid)
+    if cfg is None:
+        return None
+    raw = await asyncio.to_thread(
+        _post_systemone_raw, cfg, state, {question_id: question}, timeout)
+    if not raw:
+        return None
+    answer = raw.get(question_id) or {}
+    if answer.get("type") != "choice":
+        return None
+    choice = str(answer.get("choice") or "").strip()
+    criteria = question.get("criteria") or {}
+    if not choice or not isinstance(criteria, dict) or choice not in criteria:
+        return None
+    try:
+        confidence = float(answer.get("confidence", 0.0))
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(confidence) or not 0.0 <= confidence <= 1.0:
+        return None
+    probabilities: dict[str, float] = {}
+    raw_probs = answer.get("probabilities") or {}
+    if isinstance(raw_probs, dict):
+        for label, value in raw_probs.items():
+            try:
+                p = float(value)
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(p) and 0.0 <= p <= 1.0:
+                probabilities[str(label)] = p
+    return {
+        "choice": choice,
+        "confidence": confidence,
+        "probabilities": probabilities,
+    }
 
 
 async def _judge_with_llm(question: str, text: str, facts: dict[str, Any]) -> dict[str, Any] | None:
     """没配 Jev 时用主 LLM 做第二意见判断。LLM 比 Jev 贵但比词面判据强。"""
+    if not _main_llm_fallback_enabled():
+        return None
     try:
         from .llm_openai import get_default_llm
         llm = get_default_llm()
@@ -169,6 +285,8 @@ async def judge(question: str, *, text: str, facts: dict[str, Any],
     uid = user_id or current_user_id()
     cfg = await _cfg_for(uid)
     if cfg is None:
+        if not _main_llm_fallback_enabled():
+            return None
         return await _judge_with_llm(question, text, facts)
     state = {"reply": text[:6000], "facts": facts}
     questions = {
@@ -221,6 +339,8 @@ async def get_judge():
     uid = current_user_id()
     if await _cfg_for(uid) is not None:
         return _self
+    if not _main_llm_fallback_enabled():
+        return None
     key, _source = await resolve_api_key(uid, fallback="")
     return _self if key else None
 

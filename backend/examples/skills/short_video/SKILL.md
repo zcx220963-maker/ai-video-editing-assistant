@@ -34,6 +34,10 @@ always: false
    - 不通过搜索重新设计风格；
    - 把这些约束完整写进 `make_short_video.prompt`。
 5. 工具面里没有 `web_search` 或 `plan_short_film` 时，就是代码层已经禁止了这一步。不要试图绕过，也不要向用户解释内部工具开关。
+6. 用户说「直接执行」「按这个执行」「不要问」或开启全自动时：
+   - 工具面不会提供 `ask_user`；
+   - 不要把选择题写进正文；
+   - 能安全决定的事项按用户目标自行决定，缺少硬前置就直接返回结构化失败原因。
 
 # 研究预算
 
@@ -91,8 +95,12 @@ always: false
 1. 如果用户只说“配音乐 / 加 BGM”，但没有给出音频 `material_id` 或明确曲名，
    先调用 `ask_user` 让用户选择已有配乐或上传音频；
    **禁止自行编造曲名，也禁止先调用 `set_film_bgm` 再补问**；
+   用户选择“上传音频/上传原视频”后，本轮必须停下等待新附件；
+   文件未出现在当前消息上下文时，不要连续重复催问或空转模型。
 2. 使用已经确认的 `film_id`；
-3. 调 `set_film_bgm(film_id, bgm=<音频 material_id 或曲名>, start_sec=开始秒, play_sec=使用时长)`；
+3. 调 `set_film_bgm(film_id, bgm=<音频 material_id、含音轨视频 material_id 或曲名>, start_sec=开始秒, play_sec=使用时长)`；
+   用户上传的是“视频里有音乐”时，把**视频的 material_id** 原样传入；
+   工具会先抽音轨，再挂到成片；
 4. 工程已有纯旁白轨时默认保留并与 BGM 混音；
 5. 不要调用 `voice_short_film`、`make_short_video` 或 `write_short_shots`；
 6. 不要声称已经换好，除非 `set_film_bgm` 成功返回新的 `video_object_key`。
@@ -165,6 +173,8 @@ make_short_video(
 - `style` 默认 `auto`。只有用户明确指定动效或叙事风格时才改。
 - `bgm` 默认不传。只有用户明确点名一首歌或一个音频附件时才填。
 - 系统默认配音已可用，不要为了字体或声音停下来追问。
+- `voice=true` 时，TTS、逐镜字幕、镜头数或总时长任一项不完整，工具会结构化失败；
+  不要把失败包装成“已完成”，也不要自行改成无声片交付。
 
 调用期间前端会显示分镜、写镜、质检、音轨和渲染进度。不要因为任务耗时长就改成多次短调用。
 
@@ -203,6 +213,19 @@ reshoot_shot(film_id="…", shot=7, note="用户原话")
 3. 不展示中间分镜，不调用分镜工具，不因为“更稳妥”停下来确认；
 4. 只调用一次 `make_short_video`，`seconds` 与 `aspect` 使用用户明确值；
 5. 工具成功后进入核验 Stage，不再重复出片。
+<!-- /section -->
+
+<!-- section: video-create-from-storyboard -->
+### 按用户完整分镜新建
+
+用户已经提供新主题、完整镜头顺序和连续时间轴。当前 Stage 不调用
+`plan_short_film`，也不修改任何已有影片：
+
+1. 以系统注入的“用户分镜 JSON”为准，不得自行增删镜头或改写时间轴；
+2. 调用一次 `make_short_video`，把“用户分镜 JSON”原样传入 `scenes`；
+3. `prompt` 只补充视觉基调与统一风格，不重新创作选题；
+4. 如果“用户分镜 JSON”缺失、时间轴不连续或镜头为空，调用 `ask_user` 说明问题；
+5. 工具成功后进入核验 Stage，不重复出片。
 <!-- /section -->
 
 <!-- section: video-create-plan -->

@@ -61,11 +61,17 @@ if hasattr(sys.stdout, "reconfigure"):
 from open_storyline.motion import code_render as cr            # noqa: E402
 from open_storyline.motion import judge_channel as jc          # noqa: E402
 from open_storyline.motion import review_loop as rl            # noqa: E402
+from _legacy_support import skip_if_missing
 
 _fails = 0
 _checks = 0
 ROOT = Path(__file__).resolve().parents[1]
 SKILL = ROOT / "examples" / "retired" / "motion_explainer"
+
+skip_if_missing(
+    [SKILL / "SKILL.md", SKILL / "aesthetic-rules.md"],
+    reason="retired motion_explainer skill",
+)
 
 
 def check(cond: bool, label: str) -> None:

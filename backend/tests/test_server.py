@@ -129,6 +129,15 @@ def main() -> None:
             sess = agent.session_manager.get(f"{uid}:c2")
             check(sess is not None and len(sess.messages) >= 2, "被处理会话写入了历史")
 
+            stop = client.post("/chat", json={
+                "conversation_id": "c-stop", "message": "停止",
+            }, headers=hdr)
+            check(stop.status_code == 200 and stop.json()["status"] == "idle",
+                  "无活动任务时“停止”不创建普通 run")
+            time.sleep(0.1)
+            check(stop.json()["run_id"] not in app.state.consumer.processed,
+                  "“停止”没有进入 Agent 消费链")
+
             mine = client.get("/sessions", headers=hdr).json()["sessions"]
             check(f"{uid}:c1" in mine and f"{uid}:c2" in mine, f"GET /sessions 列出本人的活跃会话：{mine}")
             check(client.get("/sessions", headers=hdr_other).json()["sessions"] == [],

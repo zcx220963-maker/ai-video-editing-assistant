@@ -20,7 +20,8 @@ from agent_framework.registries import (  # noqa: E402
 )
 from agent_framework.registries.gateway import (  # noqa: E402
     GatewayCompletionReceipt, GatewayResult, gateway_approval_key,
-    artifact_record_digest, canonical_digest, use_gateway_approvals,
+    artifact_contract_for_spec, artifact_record_digest, canonical_digest,
+    use_gateway_approvals,
     use_gateway_call_id,
 )
 from agent_framework.registries.contracts import (  # noqa: E402
@@ -64,6 +65,42 @@ class ListFilms(Tool):
 
     async def execute(self, **_: object) -> str:
         return json.dumps({"ok": True, "films": [{"id": "film-1"}]})
+
+
+class WebSearch(Tool):
+    calls = 0
+
+    @property
+    def name(self) -> str:
+        return "web_search"
+
+    @property
+    def description(self) -> str:
+        return "search"
+
+    @property
+    def parameters(self) -> dict:
+        return {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string"},
+                "max_results": {"type": "integer"},
+            },
+            "required": ["query"],
+        }
+
+    @property
+    def read_only(self) -> bool:
+        return True
+
+    async def execute(self, query: str, max_results: int = 1) -> str:
+        type(self).calls += 1
+        return json.dumps({
+            "ok": True,
+            "results": [
+                {"title": query, "url": "https://example.com", "snippet": "ok"}
+            ][:max_results],
+        })
 
 
 class ReadFilm(Tool):
@@ -191,9 +228,14 @@ class Ask(Tool):
 
 def build():
     tools = ToolRegistry()
-    for tool in (Ask(), ListFilms(), ReadFilm(), SetBgm()):
+    for tool in (Ask(), ListFilms(), WebSearch(), ReadFilm(), SetBgm()):
         tools.register(tool)
     specs = {
+        "video.search": CapabilitySpec(
+            "video.search", "web_search", read_only=True,
+            bindings=(ToolBinding("native", "web_search", priority=100),),
+            outputs=("results",),
+        ),
         "film.list": CapabilitySpec(
             "film.list", "list_short_films", read_only=True,
             bindings=(ToolBinding("native", "list_short_films", priority=100),),
@@ -256,9 +298,55 @@ async def main() -> int:
             aspect="portrait", fps=30,
             plan={"title": "test", "shots": [{"text": "字幕"}]},
             secs=[5.0], kinds=["cut"], bodies=["<Shot/>"],
-            object_key="simple/u/old.mp4", audio="audio.m4a")
+            object_key="simple/u/old.mp4", audio="audio.m4a",
+            owner_user_id="u")
 
         tools, caps, workflow, stage = build()
+        readonly_search_spec = CapabilitySpec(
+            "video.search",
+            "web_search",
+            read_only=True,
+            bindings=(ToolBinding("native", "web_search", priority=100),),
+            outputs=("results",),
+        )
+        readonly_search_contract = artifact_contract_for_spec(
+            readonly_search_spec)
+        check(
+            readonly_search_contract is not None
+            and readonly_search_contract.kind == "result"
+            and readonly_search_contract.required_fields == (),
+            "只读能力没有显式 ArtifactContract 时仍生成 synthetic result artifact",
+        )
+        search_workflow = WorkflowSpec(
+            id="search_test",
+            skill="short_video_skill",
+            version=1,
+            stages=(
+                StageSpec(
+                    "search", "video-create-plan", ("video.search",),
+                    produces=("results",), completion_tool="video.search",
+                ),
+                StageSpec(
+                    "write", "bgm-edit", ("film.replace_bgm",),
+                    completion_tool="film.replace_bgm",
+                ),
+            ),
+        )
+        search_stage = StageRuntime(
+            route_id="search_test", workflow=search_workflow,
+            capabilities=caps,
+            sections={"video-create-plan": "search"},
+        )
+        search_registry = search_stage.tool_registry(tools, user_id="u")
+        with use_gateway_call_id("search-call"):
+            search_result = await search_registry.execute(
+                "web_search", {"query": "薄肌", "max_results": 1})
+        check(
+            isinstance(search_result, GatewayResult)
+            and "results" in str(search_result)
+            and WebSearch.calls == 1,
+            "只读 web_search 经 Gateway 正常返回，不再因 artifact KeyError 失败",
+        )
         real_schema_registry = ToolRegistry()
         real_schema_registry.register(SetFilmBgmTool())
         real_tool, rejected_params, rejected_error = (

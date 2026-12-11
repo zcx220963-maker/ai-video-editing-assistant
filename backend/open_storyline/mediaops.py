@@ -573,16 +573,37 @@ def xfade_clip(tail_src: str | Path, head_src: str | Path, start_a: float,
     dst.parent.mkdir(parents=True, exist_ok=True)
     w, h = size or (1280, 720)
     d = max(0.1, float(duration))
-    proc = ffmpeg(
+    base = [
         "-ss", f"{start_a:.3f}", "-i", str(tail_src), "-t", f"{d:.3f}",
         "-ss", f"{start_b:.3f}", "-i", str(head_src), "-t", f"{d:.3f}",
-        "-filter_complex",
-        f"[0:v]scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1[a];"
-        f"[1:v]scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1[b];"
-        f"[a][b]xfade=transition={_XFADE.get(style, 'fade')}:duration={d}:offset=0[v]",
-        "-map", "[v]", "-map", "0:a?",
-        "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
-        "-c:a", "aac", "-shortest", str(dst))
+    ]
+    norm = (
+        f"scale={w}:{h}:force_original_aspect_ratio=decrease,"
+        f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1"
+    )
+    try:
+        proc = ffmpeg(
+            *base,
+            "-filter_complex",
+            f"[0:v]{norm}[a];[1:v]{norm}[b];"
+            f"[a][b]xfade=transition={_XFADE.get(style, 'fade')}:"
+            f"duration={d}:offset=0[v]",
+            "-map", "[v]", "-map", "0:a?",
+            "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-shortest", str(dst))
+    except MediaError as exc:
+        # ffmpeg 4.x builds shipped without the xfade filter. Blend is
+        # available in the same old builds and gives a frame-aligned fade.
+        if "No such filter: 'xfade'" not in str(exc):
+            raise
+        proc = ffmpeg(
+            *base,
+            "-filter_complex",
+            f"[0:v]{norm}[a];[1:v]{norm}[b];"
+            f"[a][b]blend=all_expr='A*(1-T/{d})+B*(T/{d})':shortest=1[v]",
+            "-map", "[v]", "-map", "0:a?",
+            "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-shortest", str(dst))
     if not dst.exists() or dst.stat().st_size == 0:
         raise MediaError(f"xfade 产物为空: {proc.stderr[-400:]}")
     return dst

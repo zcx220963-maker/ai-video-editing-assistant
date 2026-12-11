@@ -24,8 +24,12 @@
 from __future__ import annotations
 
 import asyncio
+import ast
 import json
 import logging
+import math
+import re
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -189,6 +193,196 @@ def _json(payload: dict[str, Any]) -> str:
     return json.dumps(payload, ensure_ascii=False)
 
 
+def _normalize_scene_input(
+    scenes: Any, *, prompt: str, seconds: float | None = None,
+) -> tuple[dict[str, Any] | None, str]:
+    """把分镜统一成 film.make_film 接受的 ``{title,total_sec,shots:[{sec,text}]}``。
+
+    LLM 可能把 scenes 传成 ``{"scenes":[{start,end,description}]}``。这种形状必须
+    在工具边界归一化或明确拒绝，不能悄悄退回默认分镜——否则时长、字幕和 TTS 文本
+    会全部丢失。
+    """
+    if scenes is None:
+        return None, ""
+    if isinstance(scenes, str):
+        try:
+            scenes = json.loads(scenes)
+        except (TypeError, ValueError, json.JSONDecodeError):
+            try:
+                scenes = ast.literal_eval(scenes)
+            except (SyntaxError, ValueError):
+                return None, "scenes 必须是对象，不能是普通字符串"
+    if not isinstance(scenes, dict):
+        return None, "scenes 必须是对象"
+    raw = scenes.get("shots")
+    if raw is None:
+        raw = scenes.get("scenes")
+    if not isinstance(raw, list) or not raw:
+        return None, "scenes.shots 必须是非空数组"
+
+    shots: list[dict[str, Any]] = []
+    for index, row in enumerate(raw, 1):
+        if isinstance(row, str):
+            try:
+                row = json.loads(row)
+            except (TypeError, ValueError, json.JSONDecodeError):
+                try:
+                    row = ast.literal_eval(row)
+                except (SyntaxError, ValueError):
+                    pass
+        if not isinstance(row, dict):
+            return None, f"scenes 第 {index} 镜必须是对象"
+        text = str(
+            row.get("text")
+            or row.get("description")
+            or row.get("visual")
+            or ""
+        ).strip()
+        if not text:
+            return None, f"scenes 第 {index} 镜缺少 text/description"
+        value = row.get("sec")
+        if value is None:
+            try:
+                value = float(row.get("end")) - float(row.get("start"))
+            except (TypeError, ValueError):
+                return None, f"scenes 第 {index} 镜缺少 sec 或合法 start/end"
+        try:
+            shot_sec = float(value)
+        except (TypeError, ValueError):
+            return None, f"scenes 第 {index} 镜 sec 不是数字"
+        if shot_sec <= 0:
+            return None, f"scenes 第 {index} 镜时长必须大于 0"
+        shots.append({"sec": round(shot_sec, 3), "text": text})
+
+    total = round(sum(float(row["sec"]) for row in shots), 3)
+    if seconds is not None and abs(total - float(seconds)) > 0.25:
+        return None, (
+            f"scenes 总时长 {total:g}s 与请求 seconds={float(seconds):g}s 不一致")
+    title = str(scenes.get("title") or "").strip()
+    if not title:
+        title = str(prompt or "").splitlines()[0].strip()[:80] or "用户分镜"
+    return {
+        "title": title,
+        "tone": str(scenes.get("tone") or "").strip(),
+        "total_sec": total,
+        "shots": shots,
+        "source": str(scenes.get("source") or "user_storyboard"),
+    }, ""
+
+
+def _make_film_contract_errors(
+    got: Any, *,
+    expected_scenes: dict[str, Any] | None,
+    voice_requested: bool,
+) -> list[str]:
+    """校验媒体管线结果是否真的满足用户请求，而不是只看有没有抛异常。
+
+    这次事故的根因不是 TTS 报错，而是报错后仍返回 ``ok=true``。因此工具层必须
+    独立核对镜头、秒数、字幕和配音完整性；任何静默降级都在落工程和渲染之前失败。
+    """
+    errors: list[str] = []
+    if not isinstance(got, dict):
+        return ["媒体管线没有返回结果对象"]
+
+    try:
+        shots = int(got.get("shots") or 0)
+    except (TypeError, ValueError):
+        shots = 0
+    if shots <= 0:
+        errors.append("媒体管线返回 0 镜")
+
+    plan = got.get("plan")
+    plan_shots = plan.get("shots") if isinstance(plan, dict) else None
+    if not isinstance(plan_shots, list) or len(plan_shots) != shots:
+        errors.append(
+            f"分镜镜头数不一致：shots={shots}，plan.shots={len(plan_shots or [])}")
+        plan_shots = []
+
+    rows: list[dict[str, Any]] = [
+        row for row in plan_shots if isinstance(row, dict)
+    ]
+    texts = [str(row.get("text") or "").strip() for row in rows]
+    if len(rows) != shots:
+        errors.append("分镜中存在非对象镜头")
+    if any(not text for text in texts):
+        empty = [str(i + 1) for i, text in enumerate(texts) if not text]
+        errors.append(f"第 {','.join(empty)} 镜字幕为空")
+
+    raw_secs = got.get("secs")
+    secs: list[float] = []
+    if not isinstance(raw_secs, list) or len(raw_secs) != shots:
+        errors.append(
+            f"镜头秒数数量不一致：shots={shots}，secs={len(raw_secs or [])}")
+    else:
+        for index, value in enumerate(raw_secs, 1):
+            try:
+                sec = float(value)
+            except (TypeError, ValueError):
+                errors.append(f"第 {index} 镜秒数不是数字")
+                continue
+            if not math.isfinite(sec) or sec <= 0:
+                errors.append(f"第 {index} 镜秒数无效")
+                continue
+            secs.append(sec)
+    try:
+        total_sec = float(got.get("total_sec"))
+    except (TypeError, ValueError):
+        total_sec = float("nan")
+    if not math.isfinite(total_sec) or total_sec <= 0:
+        errors.append("成片总时长无效")
+    elif secs and abs(sum(secs) - total_sec) > 0.25:
+        errors.append(
+            f"成片总时长不一致：total_sec={total_sec:g}，secs 合计={sum(secs):g}")
+
+    if expected_scenes is not None:
+        expected_shots = list(expected_scenes.get("shots") or [])
+        if len(expected_shots) != shots:
+            errors.append(
+                f"请求 {len(expected_shots)} 镜，实际 {shots} 镜")
+        expected_texts = [
+            str(row.get("text") or "").strip()
+            for row in expected_shots if isinstance(row, dict)
+        ]
+        if texts and expected_texts and texts != expected_texts:
+            mismatch = next(
+                (i + 1 for i, pair in enumerate(zip(texts, expected_texts))
+                 if pair[0] != pair[1]),
+                min(len(texts), len(expected_texts)) + 1,
+            )
+            errors.append(f"第 {mismatch} 镜字幕与用户分镜不一致")
+        # 有旁白时总时长和逐镜时长由 TTS 实测结果决定。提前用计划秒数硬卡
+        # 会把正常成片判成失败，并诱导模型反复重渲染同一个不可控差异。
+        if not voice_requested:
+            expected_total = float(expected_scenes.get("total_sec") or 0)
+            if abs(total_sec - expected_total) > 0.25:
+                errors.append(
+                    f"请求 {expected_total:g}s，实际 {total_sec:g}s")
+            for index, expected in enumerate(expected_shots):
+                if index >= len(secs):
+                    break
+                expected_sec = float(expected.get("sec") or 0)
+                if abs(secs[index] - expected_sec) > 0.25:
+                    errors.append(
+                        f"第 {index + 1} 镜请求 {expected_sec:g}s，实际 {secs[index]:g}s")
+
+    if voice_requested:
+        voice_info = got.get("voice")
+        if not isinstance(voice_info, dict):
+            errors.append("明确要求配音，但媒体管线没有返回配音结果")
+        else:
+            failed = list(voice_info.get("failed") or [])
+            files = list(voice_info.get("files") or [])
+            if bool(voice_info.get("degraded")) or failed:
+                detail = str(voice_info.get("error") or "").strip()
+                suffix = f"（{detail}）" if detail else ""
+                errors.append(f"明确要求配音，但 TTS 未完整成功{suffix}")
+            if len(files) != shots or any(not value for value in files):
+                errors.append(
+                    f"配音文件不完整：请求 {shots} 镜，拿到 {len(files)} 个文件")
+
+    return errors
+
+
 class MakeShortVideoTool(Tool):
     """一句话 → 一条多镜成片（无素材、纯图形科普片）。"""
 
@@ -240,7 +434,9 @@ class MakeShortVideoTool(Tool):
                                 f"时长秒数，{MIN_SEC:.0f}~{MAX_SEC:.0f}。**不要用默认值**："
                                 "先从用户原话里取（「两分钟」→120、「半分钟」→30）；"
                                 "用户没说，就按内容量估：一个知识点 30~45 秒、一个概念讲透 "
-                                "60~90 秒、一个故事 120~180 秒。都不传＝按内容量自动估")},
+                                "60~90 秒、一个故事 120~180 秒。都不传＝按内容量自动估。"
+                                "**传了 scenes 时，本字段会被所有镜头 sec 之和覆盖，"
+                                "最终时长永远以分镜总时长为准**")},
                 "aspect": {"type": "string", "enum": ["portrait", "landscape", "square"],
                            "description": "画幅，默认 portrait（竖屏）"},
                 "style": {"type": "string", "enum": ["auto", "explainer", "story"],
@@ -252,7 +448,11 @@ class MakeShortVideoTool(Tool):
                                           "false = 只写代码与质检、回静帧，用来先确认方向"},
                 "voice": {"type": "boolean",
                           "description": "是否配旁白（默认 true）。旁白由每镜字幕合成，"
-                                         "并**按语音时长定镜长**；TTS 失败会自动退回无声"},
+                                         "并**按语音时长定镜长**；TTS 不完整会结构化失败，"
+                                         "不会静默交付无声片"},
+                "captions": {"type": "boolean",
+                             "description": "是否显示字幕（默认 true）。用户说"
+                                            "「无字幕 / 不要字幕 / 不加字幕」时必须传 false"},
                 "bgm": {"type": "string",
                         "description": "配乐。**两种写法都收**：附件音频的 material_id"
                                        "（用户把歌挂成附件时用它），或曲名（如「We Never」）。"
@@ -271,12 +471,16 @@ class MakeShortVideoTool(Tool):
     async def execute(self, prompt: str, seconds: Any = None,
                       aspect: str = "portrait", render: bool = True,
                       voice: bool = True, style: str = "auto",
-                      bgm: str = "", scenes: Any = None) -> str:
+                      bgm: str = "", scenes: Any = None,
+                      captions: bool = True) -> str:
         text = str(prompt or "").strip()
         if len(text) < 4:
             return "Error: prompt 太短，至少给一个完整主题（例如“为什么天空是蓝色的”）"
         sec = _secs_or_estimate(seconds, text)
         asp = kernel.norm_aspect(aspect)
+        want_captions = bool(captions)
+        if re.search(r"(?:无|不要|不加|不需要|去掉).{0,4}字幕", text):
+            want_captions = False
         policy = current_video_policy()
         if policy.is_video:
             if policy.duration_sec is not None:
@@ -287,6 +491,17 @@ class MakeShortVideoTool(Tool):
                 bgm = ""
             if policy.direct_output:
                 render = True
+        scenes, scenes_error = _normalize_scene_input(
+            scenes, prompt=text, seconds=None)
+        if scenes_error:
+            return _json({
+                "ok": False,
+                "stage": "scenes_contract",
+                "error": scenes_error,
+                "hint": "分镜必须包含非空镜头文本和秒数；最终时长由分镜总时长决定。",
+            })
+        if scenes is not None:
+            sec = float(scenes["total_sec"])
         want = str(style or "").strip().lower()
         mode = want if want in (film.MODE_STORY, film.MODE_EXPLAINER) else "auto"
         user_id, conv_id = _ident()
@@ -316,7 +531,8 @@ class MakeShortVideoTool(Tool):
                                        voice=bool(voice), mode=mode,
                                        scenes=scenes or None,
                                        bgm_path=(_picked or {}).get("path"),
-                                       on_stage=on_stage)
+                                       on_stage=on_stage,
+                                       captions=want_captions)
             await _flush_video_progress()
         except kernel.KernelError as exc:
             await emit_video_progress(
@@ -329,22 +545,75 @@ class MakeShortVideoTool(Tool):
             return _json({"ok": False, "stage": "unknown",
                           "error": f"{type(exc).__name__}: {exc}"})
 
-        fid = project.new_id()
-        try:
-            project.save(fid, code=got["code"], prompt=text, seconds=sec, aspect=asp,
-                         fps=kernel.DEFAULT_FPS, plan=got["plan"], secs=got["secs"],
-                         kinds=got["transitions"], bodies=got["bodies"],
-                         audit=got.get("audit") or {}, coverage=got.get("coverage") or {},
-                         calls=got["calls"], rewritten=got.get("rewritten"),
-                         fallback=got.get("fallback"), mode=got.get("mode") or "")
-        except OSError:
-            # 落盘失败不影响出片，但要如实说——没有工程就改不了一镜。
-            pass
+        contract_errors = _make_film_contract_errors(
+            got, expected_scenes=scenes, voice_requested=bool(voice))
+        if contract_errors:
+            await emit_video_progress(
+                stage="output_contract_failed",
+                message="；".join(contract_errors))
+            return _json({
+                "ok": False,
+                "stage": "output_contract",
+                "error": "；".join(contract_errors),
+                "shots": got.get("shots"),
+                "seconds": got.get("total_sec"),
+                "voice": (
+                    got.get("voice") if isinstance(got.get("voice"), dict)
+                    else "none"
+                ),
+                "hint": "成片未通过交付契约，不进入成功 Stage；请修复后重试。",
+            })
 
+        fid = project.main_film_id(user_id, conv_id)
         version_hash = creative_revision_hash(
             plan=got.get("plan") or {}, shot_code=got.get("code") or "",
             timeline=got.get("secs") or [])
         version_id = f"ver-{version_hash[:24]}"
+        saved_dir: Path | None = None
+        try:
+            saved_dir = project.dir_of(fid)
+            project.save(
+                fid, code=got["code"], prompt=text, seconds=sec, aspect=asp,
+                fps=kernel.DEFAULT_FPS, plan=got["plan"], secs=got["secs"],
+                kinds=got["transitions"], bodies=got["bodies"],
+                audit=got.get("audit") or {}, coverage=got.get("coverage") or {},
+                calls=got["calls"], rewritten=got.get("rewritten"),
+                fallback=got.get("fallback"), mode=got.get("mode") or "",
+                owner_user_id=user_id, conversation_id=conv_id,
+                version_id=version_id, version_hash=version_hash)
+        except OSError:
+            # 落盘失败不影响出片，但要如实说——没有工程就改不了一镜。
+            pass
+
+        if render and scenes is not None:
+            try:
+                saved = project.load(fid, user_id=user_id)
+            except (OSError, ValueError, TypeError):
+                saved = {}
+            saved_texts = [
+                str(row.get("text") or "").strip()
+                for row in (saved.get("subtitles") or [])
+                if isinstance(row, dict)
+            ]
+            expected_texts = [
+                str(row.get("text") or "").strip()
+                for row in (scenes.get("shots") or [])
+            ]
+            if saved_texts != expected_texts or any(not text for text in saved_texts):
+                if saved_dir is not None:
+                    shutil.rmtree(saved_dir, ignore_errors=True)
+                await emit_video_progress(
+                    stage="output_contract_failed",
+                    message="工程字幕与用户分镜不一致")
+                return _json({
+                    "ok": False,
+                    "stage": "output_contract",
+                    "error": "工程落盘后的逐镜字幕与用户分镜不一致",
+                    "expected_subtitles": expected_texts,
+                    "saved_subtitles": saved_texts,
+                    "hint": "已删除未通过契约的工程，不进入成功 Stage。",
+                })
+
         title = str((got.get("plan") or {}).get("title") or "")
         await _record_graph_event(
             self._graph_memory, user_id=user_id, conversation_id=conv_id,
@@ -392,6 +661,7 @@ class MakeShortVideoTool(Tool):
                 "bad": (got.get("audit") or {}).get("bad") or [],
             },
             "fallback_shots": got.get("fallback") or [],
+            "captions": want_captions,
             "mp4_url": "",
         }
         # **质量门槛要说出来**（2026-10-27）。原来 `audit.ratio = 0.0`（26 镜全不合格）
@@ -747,7 +1017,9 @@ class ReshootShotTool(Tool):
     async def execute(self, film_id: str, shot: int, note: str = "") -> str:
         user_id, conv_id = _ident()
         try:
-            proj = project.load(str(film_id))
+            proj = project.load(str(film_id), user_id=user_id)
+        except PermissionError:
+            return _json({"ok": False, "error": "这条影片不属于当前用户"})
         except FileNotFoundError as exc:
             return _json({"ok": False, "error": str(exc),
                           "hint": "film_id 不对。用 list_short_films 看最近做过哪些。"})
@@ -762,9 +1034,15 @@ class ReshootShotTool(Tool):
             return _json({"ok": False, "error": f"{type(exc).__name__}: {exc}"})
 
         # 先落工程，再渲静帧——静帧渲不出来时，改动也不会丢。
+        version_hash = creative_revision_hash(
+            shot_code=got.get("code") or "",
+            timeline=got.get("timeline") or {})
         try:
-            project.update(film_id, bodies=got["bodies"], kinds=got["kinds"],
-                           audit=got["audit"])
+            project.update(
+                film_id, user_id=user_id, creative=True,
+                version_id=f"ver-{version_hash[:24]}",
+                version_hash=version_hash,
+                bodies=got["bodies"], kinds=got["kinds"], audit=got["audit"])
             (project.dir_of(film_id) / "film.tsx").write_text(
                 got["code"], encoding="utf-8")
             (project.dir_of(film_id) / f"s{int(shot):02d}.tsx").write_text(
@@ -772,9 +1050,6 @@ class ReshootShotTool(Tool):
         except OSError:
             pass
 
-        version_hash = creative_revision_hash(
-            shot_code=got.get("code") or "",
-            timeline=got.get("timeline") or {})
         await _record_graph_event(
             self._graph_memory, user_id=user_id, conversation_id=conv_id,
             event_type="shot_rewritten", artifact_id=str(film_id),
@@ -854,7 +1129,9 @@ class RenderShortFilmTool(Tool):
     async def execute(self, film_id: str) -> str:
         user_id, conv_id = _ident()
         try:
-            project.load(str(film_id))
+            project.load(str(film_id), user_id=user_id)
+        except PermissionError:
+            return _json({"ok": False, "error": "这条影片不属于当前用户"})
         except FileNotFoundError as exc:
             return _json({"ok": False, "error": str(exc)})
 
@@ -956,7 +1233,10 @@ class ExportFilmTool(Tool):
     async def execute(self, film_id: str) -> str:
         user_id, _ = _ident()
         try:
+            project.load(str(film_id), user_id=user_id)
             folder = export.export_remotion(str(film_id))
+        except PermissionError:
+            return _json({"ok": False, "error": "这条影片不属于当前用户"})
         except FileNotFoundError as exc:
             return _json({"ok": False, "error": str(exc)})
         except Exception as exc:  # noqa: BLE001
@@ -1046,6 +1326,7 @@ class SetFilmBgmTool(Tool):
         await emit_video_progress(
             stage="audio", done=0, total=1, message="正在给现有成片挂配乐")
         try:
+            project.load(fid, user_id=user_id)
             out = await voice_retry.apply_bgm(
                 fid, storage=self._storage, user_id=user_id,
                 bgm_name=str(bgm or "").strip(),
@@ -1053,6 +1334,8 @@ class SetFilmBgmTool(Tool):
                 play_sec=float(play_sec or 0.0),
                 preserve_voice=bool(preserve_voice),
             )
+        except PermissionError:
+            return _json({"ok": False, "error": "这条影片不属于当前用户"})
         except FileNotFoundError as exc:
             return _json({"ok": False, "error": str(exc)})
         except Exception as exc:  # noqa: BLE001
@@ -1152,12 +1435,15 @@ class VoiceShortFilmTool(Tool):
             stage="audio", done=0, total=1,
             message="正在读取字幕并生成逐镜旁白")
         try:
+            project.load(fid, user_id=user_id)
             out = await voice_retry.apply_voiceover(
                 fid, storage=self._storage, user_id=user_id,
                 voice_name=str(voice or "").strip() or "zh-CN-YunxiNeural",
                 rate=str(rate or "").strip() or "+8%",
                 bgm_name=str(bgm or "").strip(),
             )
+        except PermissionError:
+            return _json({"ok": False, "error": "这条影片不属于当前用户"})
         except FileNotFoundError as exc:
             return _json({"ok": False, "error": str(exc)})
         except Exception as exc:  # noqa: BLE001 - 回给模型可理解的阶段错误
@@ -1232,8 +1518,11 @@ class ReadShortFilmTool(Tool):
         fid = str(film_id or "").strip()
         if not fid or Path(fid).name != fid:
             return _json({"ok": False, "error": "film_id 不合法"})
+        user_id, _ = _ident()
         try:
-            doc = project.load(fid)
+            doc = project.load(fid, user_id=user_id)
+        except PermissionError:
+            return _json({"ok": False, "error": "这条影片不属于当前用户"})
         except FileNotFoundError:
             return _json({
                 "ok": False,
@@ -1286,6 +1575,9 @@ class ReadShortFilmTool(Tool):
             "voice_failed_shots": list(profile.get("failed_shots") or []),
             "object_key": doc.get("object_key") or "",
             "mp4_url": doc.get("mp4_url") or "",
+            "version": int(doc.get("version") or 1),
+            "version_id": doc.get("version_id") or "",
+            "version_history": list(doc.get("version_history") or []),
             "verified_result": {
                 "film_id": fid,
                 "shots": len(shots),
@@ -1333,7 +1625,8 @@ class ListShortFilmsTool(Tool):
         return True
 
     async def execute(self) -> str:
-        rows = project.list_recent()
+        user_id, _ = _ident()
+        rows = project.list_recent(user_id=user_id)
         return _json({"ok": True, "films": rows,
                       "hint": "" if rows else "还没有做过片子。"})
 

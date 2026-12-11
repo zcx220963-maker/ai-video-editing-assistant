@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 from datetime import datetime, timezone
@@ -13,7 +14,7 @@ from .cases import (
     load_suite_cases,
     read_case_manifest,
 )
-from .trace import write_result_atomic
+from .trace import read_trace_events, summarize_trace, write_result_atomic
 
 
 def _sha256(value: Any) -> str:
@@ -47,18 +48,40 @@ def _latest_case_rows(index_path: Path) -> dict[str, dict[str, Any]]:
     return latest
 
 
-def _event_summary(trace_path: Path) -> list[str]:
-    if not trace_path.is_file():
-        return []
-    events: list[str] = []
-    for raw in trace_path.read_text(encoding="utf-8").splitlines():
-        try:
-            row = json.loads(raw)
-        except json.JSONDecodeError:
+def _trace_summary(trace_path: Path) -> dict[str, Any]:
+    try:
+        return summarize_trace(read_trace_events(trace_path))
+    except ValueError:
+        return summarize_trace([])
+
+
+def _stable_report_value(value: Any) -> Any:
+    """Remove timing fields before canonical replay hashes."""
+    payload = copy.deepcopy(value)
+    if not isinstance(payload, dict):
+        return payload
+    payload.pop("output_root", None)
+    aggregate_metrics = payload.get("metrics")
+    if isinstance(aggregate_metrics, dict):
+        aggregate_metrics.pop("latency_sec", None)
+    for case in payload.get("cases") or ():
+        if not isinstance(case, dict):
             continue
-        if isinstance(row, dict) and row.get("type"):
-            events.append(str(row["type"]))
-    return events
+        case.pop("result_path", None)
+        case.pop("trace_path", None)
+        metrics = case.get("metrics")
+        if isinstance(metrics, dict):
+            for key in ("started_at", "finished_at", "latency_sec"):
+                metrics.pop(key, None)
+        for call in case.get("tool_calls") or ():
+            if isinstance(call, dict):
+                call.pop("started_at", None)
+                call.pop("finished_at", None)
+                call.pop("elapsed_ms", None)
+        for approval in case.get("approvals") or ():
+            if isinstance(approval, dict):
+                approval.pop("timestamp", None)
+    return payload
 
 
 def build_canonical_report(
@@ -67,6 +90,7 @@ def build_canonical_report(
     sidecar_index_path: str | Path,
     output_root: str | Path,
     cases: tuple[CaseSpec, ...] | None = None,
+    provenance: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     manifest = read_case_manifest(manifest_path)
     specs = cases or load_suite_cases()
@@ -84,7 +108,16 @@ def build_canonical_report(
             missing.append(case.case_id)
             continue
         result = _read_json(result_path)
-        events = _event_summary(trace_path)
+        trace_summary = _trace_summary(trace_path)
+        physical_calls = int(result.get("physical_calls", 0) or 0)
+        completed_tool_calls = sum(
+            1 for item in trace_summary["tool_calls"]
+            if item.get("ok") is not None
+        )
+        metrics = {
+            **trace_summary,
+            **dict(result.get("metrics") or {}),
+        }
         case_rows.append({
             "case_id": case.case_id,
             "suite": case.suite,
@@ -98,9 +131,30 @@ def build_canonical_report(
             "stage": result.get("stage", ""),
             "tool_surface": list(result.get("tool_surface") or ()),
             "llm_calls": int(result.get("llm_calls", 0) or 0),
-            "physical_calls": int(result.get("physical_calls", 0) or 0),
+            "physical_calls": physical_calls,
+            "final_answer": str(
+                result.get("final_answer") or result.get("answer") or ""),
+            "metrics": {
+                "started_at": metrics.get("started_at", ""),
+                "finished_at": metrics.get("finished_at", ""),
+                "latency_sec": float(metrics.get("latency_sec", 0.0) or 0.0),
+                "prompt_tokens": int(metrics.get("prompt_tokens", 0) or 0),
+                "completion_tokens": int(
+                    metrics.get("completion_tokens", 0) or 0),
+                "total_tokens": int(metrics.get("total_tokens", 0) or 0),
+                "cost_yuan": float(metrics.get("cost_yuan", 0.0) or 0.0),
+            },
+            "tool_calls": list(
+                result.get("tool_calls_detail")
+                or trace_summary["tool_calls"]),
+            "approvals": list(
+                result.get("approvals") or trace_summary["approvals"]),
+            "trace_complete": (
+                physical_calls <= completed_tool_calls),
+            "result_path": str(result_path),
+            "trace_path": str(trace_path),
             "facts": dict(result.get("facts") or {}),
-            "trace_events": events,
+            "trace_events": trace_summary["event_types"],
         })
     case_rows.sort(key=lambda row: row["case_id"])
     suites: dict[str, dict[str, int]] = {}
@@ -109,6 +163,22 @@ def build_canonical_report(
         bucket = suites.setdefault(suite, {"total": 0, "passed": 0})
         bucket["total"] += 1
         bucket["passed"] += int(bool(row["hard_gate"]))
+    aggregate_metrics = {
+        "llm_calls": sum(int(row["llm_calls"]) for row in case_rows),
+        "physical_calls": sum(int(row["physical_calls"]) for row in case_rows),
+        "total_tokens": sum(
+            int(row["metrics"]["total_tokens"]) for row in case_rows),
+        "prompt_tokens": sum(
+            int(row["metrics"]["prompt_tokens"]) for row in case_rows),
+        "completion_tokens": sum(
+            int(row["metrics"]["completion_tokens"]) for row in case_rows),
+        "cost_yuan": round(sum(
+            float(row["metrics"]["cost_yuan"]) for row in case_rows), 8),
+        "latency_sec": round(sum(
+            float(row["metrics"]["latency_sec"]) for row in case_rows), 6),
+        "incomplete_trace_cases": sum(
+            1 for row in case_rows if not row["trace_complete"]),
+    }
     body = {
         "schema_version": 1,
         "suite_digest": manifest.get("suite_digest", ""),
@@ -116,9 +186,11 @@ def build_canonical_report(
         "reported_cases": len(case_rows),
         "missing_cases": missing,
         "suites": suites,
+        "metrics": aggregate_metrics,
+        "provenance": dict(provenance or {}),
         "cases": case_rows,
     }
-    canonical_hash = _sha256(body)
+    canonical_hash = _sha256(_stable_report_value(body))
     return {
         **body,
         "canonical_hash": canonical_hash,
@@ -138,7 +210,7 @@ def replay_hash(report: dict[str, Any]) -> str:
     payload = dict(report)
     payload.pop("generated_at", None)
     payload.pop("canonical_hash", None)
-    return _sha256(payload)
+    return _sha256(_stable_report_value(payload))
 
 
 __all__ = [

@@ -57,7 +57,7 @@ async def main() -> int:
         project.save(
             fid, code="<Film/>", prompt="测试", seconds=6, aspect="portrait",
             fps=30, plan=plan, secs=[3.0, 3.0], kinds=["cut", "cut"],
-            bodies=["", ""], audio="audio.m4a",
+            bodies=["", ""], audio="audio.m4a", owner_user_id="u1",
         )
         film_dir = project.dir_of(fid)
         voice_dir = film_dir / "voice"
@@ -149,7 +149,7 @@ async def main() -> int:
         project.save(
             fid2, code="<Film/>", prompt="带配乐", seconds=6, aspect="portrait",
             fps=30, plan=plan, secs=[3.0, 3.0], kinds=["cut", "cut"],
-            bodies=["", ""], audio="audio.m4a",
+            bodies=["", ""], audio="audio.m4a", owner_user_id="u1",
         )
         film2 = project.dir_of(fid2)
         voice2 = film2 / "voice"
@@ -214,7 +214,8 @@ async def main() -> int:
         project.save(
             fid3, code="<Film/>", prompt="纯配乐待配音", seconds=6,
             aspect="portrait", fps=30, plan=plan, secs=[3.0, 3.0],
-            kinds=["cut", "cut"], bodies=["", ""], audio="old-bgm.m4a")
+            kinds=["cut", "cut"], bodies=["", ""], audio="old-bgm.m4a",
+            owner_user_id="u1")
         film3 = project.dir_of(fid3)
         (film3 / "old-bgm.m4a").write_bytes(b"bgm")
         project.update(fid3, object_key="simple/u/old-picture.mp4")
@@ -279,7 +280,8 @@ async def main() -> int:
         project.save(
             fid4, code="<Film/>", prompt="现有片挂音乐", seconds=8,
             aspect="portrait", fps=30, plan=plan, secs=[4.0, 4.0],
-            kinds=["cut", "cut"], bodies=["", ""], audio="audio.m4a")
+            kinds=["cut", "cut"], bodies=["", ""], audio="audio.m4a",
+            owner_user_id="u1")
         film4 = project.dir_of(fid4)
         (film4 / "audio.m4a").write_bytes(b"old-final-audio")
         (film4 / "voice").mkdir()

@@ -477,6 +477,67 @@ class SimpleFilmNode(BaseNode):
                 "title": str(inputs.get("prompt") or "")}
 
 
+class PlanShortFilmNode(BaseNode):
+    name = "plan_short_film"
+    display_name = "短视频分镜"
+    description = "离线 mock：生成短视频分镜"
+    required_nodes: list[str] = []
+    output_keys = ("plan", "shots", "total_sec", "calls")
+    input_schema = {
+        "type": "object",
+        "properties": {
+            "prompt": {"type": "string"},
+            "seconds": {"type": "number"},
+            "aspect": {"type": "string"},
+        },
+        "required": ["prompt"],
+    }
+
+    async def process(self, state: Any, inputs: dict[str, Any]) -> dict[str, Any]:
+        seconds = float(inputs.get("seconds") or 30.0)
+        plan = {
+            "title": str(inputs.get("prompt") or ""),
+            "shots": [{"sec": seconds, "text": "mock", "plate": "mock"}],
+        }
+        return {"plan": plan, "shots": 1, "total_sec": seconds, "calls": 0}
+
+
+class WriteShortShotsNode(BaseNode):
+    name = "write_short_shots"
+    display_name = "写镜与质检"
+    description = "离线 mock：写短视频镜头工程"
+    required_nodes = ["plan_short_film"]
+    output_keys = ("film_id", "secs", "audit")
+    input_schema = {
+        "type": "object",
+        "properties": {
+            "scenes": {"type": "object"},
+            "seconds": {"type": "number"},
+            "voice": {"type": "boolean"},
+        },
+    }
+
+    async def process(self, state: Any, inputs: dict[str, Any]) -> dict[str, Any]:
+        return {"film_id": f"mock-{state.artifact_id}", "secs": [1.0],
+                "audit": {"ratio": 1.0, "bad": []}}
+
+
+class RenderShortFilmNode(BaseNode):
+    name = "render_short_film"
+    display_name = "短视频出片"
+    description = "离线 mock：渲染短视频工程"
+    required_nodes = ["write_short_shots"]
+    output_keys = ("video_object_key", "duration")
+    input_schema = {
+        "type": "object",
+        "properties": {"film_id": {"type": "string"}},
+    }
+
+    async def process(self, state: Any, inputs: dict[str, Any]) -> dict[str, Any]:
+        return {"video_object_key": f"mock/{state.artifact_id}.mp4",
+                "duration": 1.0}
+
+
 ALL_NODE_CLASSES = [
     # 输入阶段 → 素材处理层 → 逻辑与脚本层 → 时间轴规划层 → 最终输出
     SearchMediaNode, LoadMediaNode,
@@ -487,7 +548,7 @@ ALL_NODE_CLASSES = [
     PlanTimelineNode, PlanTimelineProNode, PlanTimelineAITransitionNode,
     RenderVideoNode, RenderWebNode, PlanMotionNode,
     RenderCodeMotionVideoNode, PatchCodeMotionVideoNode, PatchVideoNode,
-    SimpleFilmNode,
+    SimpleFilmNode, PlanShortFilmNode, WriteShortShotsNode, RenderShortFilmNode,
 ]
 
 

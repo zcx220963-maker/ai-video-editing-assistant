@@ -41,6 +41,7 @@ MAX_PARTS = 10000
 DEFAULT_SESSION_TTL_SEC = 6 * 3600.0
 
 DEFAULT_MAX_BYTES = 1024 * 1024 * 1024
+UPLOAD_ORIGINS = frozenset({"upload", "library", "chat"})
 
 _HEX64 = re.compile(r"[0-9a-f]{64}")
 _PART_TAIL = re.compile(r"^part_(\d{5,})$")
@@ -48,6 +49,14 @@ _PART_TAIL = re.compile(r"^part_(\d{5,})$")
 
 class UploadRejected(IngestRejected):
     """分片续传被拒：继承入库拒绝，端点层因此只需一个 except 就能翻译成 HTTP 语义码。"""
+
+
+def normalize_origin(value: str | None) -> str:
+    origin = (value or "upload").strip().lower()
+    if origin not in UPLOAD_ORIGINS:
+        raise UploadRejected(
+            400, f"未知上传用途 origin={origin!r}；允许 upload/library/chat")
+    return origin
 
 
 def pick_part_size(total_bytes: int, requested: int | None = None) -> int:
@@ -131,6 +140,7 @@ async def session_view(storage: Storage, row: dict[str, Any], *,
         "filename": row["filename"], "size": row["total_bytes"],
         "part_size": row["part_size"], "part_count": row["part_count"],
         "sha256": row.get("sha256") or "", "status": row["status"],
+        "origin": row.get("origin") or "upload",
         "material_id": row.get("material_id"), "resumed": resumed,
     }
     if row["status"] == "completed":
@@ -148,7 +158,8 @@ async def session_view(storage: Storage, row: dict[str, Any], *,
 
 async def init_upload(storage: Storage, *, user_id: str, conversation_id: str,
                       filename: str, size: int, part_size: int | None = None,
-                      sha256: str = "", max_bytes: int = DEFAULT_MAX_BYTES) -> dict[str, Any]:
+                      sha256: str = "", origin: str = "upload",
+                      max_bytes: int = DEFAULT_MAX_BYTES) -> dict[str, Any]:
     """开一次分片上传（或接回上次那一次）。
 
     同一人、同一会话、同名同尺寸同指纹且还在传 → 复用同一条账：刷新页面与断网重连
@@ -161,12 +172,13 @@ async def init_upload(storage: Storage, *, user_id: str, conversation_id: str,
     if size > max_bytes:
         raise UploadRejected(413, f"素材超过 {max_bytes // (1024 * 1024)}MB 上限")
     sha = (sha256 or "").strip().lower()
+    origin = normalize_origin(origin)
     if sha and not _HEX64.fullmatch(sha):
         raise UploadRejected(400, "sha256 得是 64 位十六进制整文件指纹（不提供就留空）")
     ps = pick_part_size(size, part_size)
     fname = safe_segment(filename, "file.bin")
     row = await storage.upload_sessions.find_live(user_id, conversation_id, fname,
-                                                  size, ps, sha)
+                                                  size, ps, sha, origin=origin)
     if row is not None:
         return await session_view(storage, row, resumed=True)
     # 归属先钉死：会话不是你的就当场拒，别收了半堆分片才发现无处登记
@@ -176,7 +188,7 @@ async def init_upload(storage: Storage, *, user_id: str, conversation_id: str,
         raise UploadRejected(400, f"即便按 {MAX_PART_BYTES // (1024 * 1024)}MB 切片也要 "
                                  f"{count} 片，超过单次上传 {MAX_PARTS} 片的上限")
     row = await storage.upload_sessions.open(
-        user_id, conversation_id, fname, size, ps, count, sha)
+        user_id, conversation_id, fname, size, ps, count, sha, origin=origin)
     return await session_view(storage, row)
 
 
@@ -307,7 +319,8 @@ async def complete_upload(storage: Storage, *, user_id: str, upload_id: str,
             raise UploadRejected(422, "整文件 sha256 与 init 时声明的不符，请重传分片")
 
     result = await ingest_bytes(storage, assembled(), filename=row["filename"],
-                                user_id=uid, conversation_id=cid, origin="upload",
+                                user_id=uid, conversation_id=cid,
+                                origin=row.get("origin") or "upload",
                                 max_bytes=max_bytes)
     # 成品已经写进桶里并登记好了，这一步失败不能反过来把入库说成失败：
     # 删不净的分片由 sweep_upload_sessions 在会话过期后补删（它不看状态）。

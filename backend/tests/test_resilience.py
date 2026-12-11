@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from agent_framework.agent import (                                  # noqa: E402
     _last_render_failed, _render_failure_non_retryable,
-    _render_failure_view, _render_result_digest)
+    _render_failure_view, _render_result_digest, _render_work_key)
 from agent_framework.skill import Skill, SkillLoader                  # noqa: E402
 from open_storyline.motion import code_spec as cs                   # noqa: E402
 
@@ -76,6 +76,17 @@ def main() -> int:
         "status": "failed", "stage": "render", "error": "Connection refused"}}
     check(not _render_failure_non_retryable(transient),
           "连接拒绝仍允许一次重试")
+    full = {"prompt": "p", "scenes": {"shots": [{"text": "a", "sec": 1}]},
+            "aspect": "portrait", "style": "explainer", "render": True,
+            "voice": True, "seconds": 59.5}
+    preview = {**full, "render": False, "voice": False, "seconds": 60}
+    check(_render_work_key("make_short_video", full)
+          == _render_work_key("make_short_video", preview),
+          "★ 只改 render/voice/seconds 仍算同一份创作输入，不能绕过确定性失败闸")
+    changed = {**full, "scenes": {"shots": [{"text": "b", "sec": 1}]}}
+    check(_render_work_key("make_short_video", full)
+          != _render_work_key("make_short_video", changed),
+          "真正改了分镜内容可以重新尝试")
 
     print("\n〔③〕字色自动修")
     code = ("<div style={{background:'#fffffe'}}><h1 style={{color:'#ffffff'}}>标题</h1>"

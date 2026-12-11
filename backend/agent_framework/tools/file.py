@@ -147,7 +147,8 @@ class WriteTool(FileToolBase):
                 return (f"未写入：{path} 与磁盘内容一字不差，这次没有任何变化。"
                         "内容已经是最新的，不必再写一遍；要改内容请先 read_file，"
                         "再用 edit_file 只改那一段。若是流程里的下一步该交分镜/出片"
-                        "（例如 motion 的 plan_motion），现在就去调它，不要重复写文件。")
+                        "（例如 make_short_video 或 render_short_film），"
+                        "现在就去调它，不要重复写文件。")
         target.write_text(content, encoding="utf-8")
         action = "覆盖" if existed else "创建"
         return f"已{action}文件 {path}（{len(content)} 字符）"
@@ -248,7 +249,7 @@ class EditTool(FileToolBase):
                     "**完全相同**，即使匹配成功文件也不会变。这次没有写盘。"
                     "要改就写出不同的 `new_string`（要删/改哪一行就把它写进去）；"
                     "如果这一镜已经可以了，就不要继续编辑草稿，去走流程的下一步"
-                    "（motion 片子是 `plan_motion` → `render_motion_code`）。")
+                    "（例如 `make_short_video` 或 `render_short_film`）。")
         count = text.count(old_string)
         if count == 0:
             return f"Error: 未找到要替换的文本片段 {path}"

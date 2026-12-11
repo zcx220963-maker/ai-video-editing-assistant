@@ -1,13 +1,13 @@
 # EvalScope External Agent Bridge Implementation Design
 
 > 状态：Research / Implementation Draft
-> 日期：2026-12-07
+> 日期：2026-12-09
 > EvalScope 目标版本：`1.15.1`
 > 路线：EvalScope External Agent Bridge 驱动本项目 Runner
 > 目标：EvalScope 自动记录模型和工具 AgentTrace，并展示本项目 Agent 的评测过程
-> 当前阶段：确定性 External Bridge Phase 1-4 已实现；真实 API、Dashboard 和前端嵌入待验收
+> 当前阶段：确定性 External Bridge、Dashboard 和前端嵌入已实现；真实模型调用仅作为显式成本门控 smoke
 
-## 0. 当前实现状态（2026-12-07）
+## 0. 当前实现状态（2026-12-09）
 
 已完成：
 
@@ -21,8 +21,11 @@
   checkpoint、budget、sidecar trace 都参与硬门禁。
 - 40/40 通过真实 EvalScope External Bridge。
 - EvalScope 自动 AgentTrace 可查看模型请求、响应、工具调用和最终答案。
-- 项目 sidecar Trace 补齐 Route、Stage、Gateway、approval、Artifact 和 recovery。
-- canonical report 和 replay hash 已生成。
+- 项目 sidecar Trace 补齐 Route、Stage、Gateway、approval、Artifact 和 recovery，
+  并记录每次工具调用的参数、顺序、结果、耗时和错误。
+- canonical report 记录最终答案、耗时、token、成本、工具轨迹、审批、证据完整性和
+  fixture/prompt/registry/source hashes。
+- replay hash 排除时间字段，保持确定性结果可比较。
 - Trace 对独立 `sk-*`、Bearer 和显式 secret 字段做脱敏，不破坏业务 ID。
 - `--live-smoke` 已通过真实 EvalScope 驱动生产 `Agent.handle`，官方 mock
   模型下完成 1 次模型调用、只读工具面和 0 次物理调用。
@@ -31,8 +34,8 @@
   `planning-ask-user-exclusive-01`、`planning-no-web-search-02`、
   `planning-direct-render-04`。两条首次运行通过，直出案例因 live 截断顺序
   缺陷单独补跑通过；总实际 LLM 调用 4 次，未触发重试或预算上限。
-- 真实 `deepseek-flash` Routing 12/12 通过：5 个只读能力问句、4 个 planned
-  create、1 个 direct create、2 个有序多 Skill 路由。合计实际 LLM 调用
+- 真实 `deepseek-flash` Routing 已覆盖只读能力问句、direct/planned create
+  和有序多 Skill 路由；这些 smoke 不进入离线 40 案例硬门禁。
   15 次、物理调用 3 次（均为 `ask_user`），未执行成片写入或渲染。
 - 多 Skill live 曾暴露 Harness 用当前/已完成 Skill 覆盖计划序列的问题；
   已修复为始终保留 `decision.skill_sequence`，并将当前 Skill/Stage 进度
@@ -49,22 +52,26 @@
 - live Harness 从真实 `approval_required` Trace、checkpoint 状态和工具调用
   记录派生 `ask_user_exclusive`、`question_pending`、`must_pause_before_write`
   等事实，不再要求 checkpoint 的公开字段重复保存实现细节。
-- `--api-smoke` 已实现真实 OpenAI-compatible API 配置入口，等待独立评测 Key。
-- 最近一次离线完整确定性套件：`40/40`，routing `12/12`、planning `12/12`、
-  safety `16/16`，canonical hash
-  `4fd8e4acb8f825a7215efe834ac4aca7c903f14526442af3ff2d4a1178453c4a`。
+- `--api-smoke` 已实现真实 OpenAI-compatible API 配置入口；只在显式设置独立
+  eval Key、模型和预算时运行。
+- `PROJECT_EVAL_MODE=1` 与 `JUDGE_MAIN_LLM_FALLBACK=0` 强制隔离测试/离线评测，
+  fixture 不会因 judge 未配置而暗中调用主模型。
+- EvalScope Dashboard 健康检查绕过系统代理，冷启动窗口默认 35 秒；启动失败会返回
+  有界 stderr/stdout 摘要，前端默认进入“在线运行”并显示面板不可用原因。
+- 最近两次独立离线完整确定性套件均为 `40/40`，routing `12/12`、planning
+  `12/12`、safety `16/16`，canonical hash 同为
+  `b042fcfb18e1878e8306bf217482ac5cbbc29afc69a0aea543cd189099c4671c`。
+- Agent 交付后的可选修改说明不再被误判为计划邀请；单 Skill 与多 Skill
+  Workflow 全部完成后工具面都物理关闭，避免重复终答和额外模型调用。
 - live case limit 现在先过滤 `live_supported`，再按数量截断，避免把不可
   live 的案例计入条数后导致实际少跑。
 - `--suite safety` 不再套用 routing 默认 case；Safety 无 live-supported
   案例时会明确 fail-closed，不创建模型客户端。
 
-尚未完成：
+仍需显式运行的外部验证：
 
 - 当前 40 案例是确定性 Agent 策略/契约评测，不等同于真实模型能力或内容质量评测。
-- 真实厂商模型 API smoke。
-- 真实模型下的成本、延迟和稳定性基线。
-- EvalScope Dashboard 的人工可视化验收。
-- 生产前端嵌入式 `/eval` 页面。
+- 真实厂商模型 API smoke 和真实模型成本/延迟基线。
 - 内容质量 Judge 和人工复核。
 
 运行命令：
@@ -79,8 +86,9 @@ $env:PYTHONPATH=(Resolve-Path 'backend').Path
 
 - EvalScope：`1.15.1`
 - 结果：`40/40`，`hard_gate=true`
-- canonical hash：`fb418ceea76861c6020a8b1fad3c447a10b6fa854da9c2760ebb0b4dd6fb55eb`
-- 输出：`.tmp/project-evalscope-full2/output`
+- canonical hash：`b042fcfb18e1878e8306bf217482ac5cbbc29afc69a0aea543cd189099c4671c`
+- 两次独立输出：`.tmp/final-evalscope-e-20261209`、
+  `.tmp/final-evalscope-f-20261209`
 
 真实模型 smoke 命令：
 

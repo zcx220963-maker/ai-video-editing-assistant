@@ -309,6 +309,16 @@
           "stage_id": "verify"
         },
         {
+          "route_id": "video_create_from_storyboard",
+          "workflow_id": "short_video_skill:video_create_from_storyboard",
+          "stage_id": "create_from_storyboard"
+        },
+        {
+          "route_id": "video_create_from_storyboard",
+          "workflow_id": "short_video_skill:video_create_from_storyboard",
+          "stage_id": "verify"
+        },
+        {
           "route_id": "video_create_planned",
           "workflow_id": "short_video_skill:video_create_planned",
           "stage_id": "confirm_storyboard"
@@ -1107,7 +1117,7 @@
       "mcp_server": "",
       "mcp_tool": "",
       "read_only": false,
-      "input_schema_digest": "bf929c040e05fa9aa050283fd20bf8bba0680bb4f897b3d0b27b8fe96140fef8",
+      "input_schema_digest": "05f9f021376137ef3d4d5b42a481e112dcd4e9e83dab41d45217614930179314",
       "input_schema_ref": "main_runtime:make_short_video:parameters",
       "capability_mapping": [
         {
@@ -1140,6 +1150,11 @@
           "route_id": "video_create_direct",
           "workflow_id": "short_video_skill:video_create_direct",
           "stage_id": "create"
+        },
+        {
+          "route_id": "video_create_from_storyboard",
+          "workflow_id": "short_video_skill:video_create_from_storyboard",
+          "stage_id": "create_from_storyboard"
         },
         {
           "route_id": "video_create_planned",
@@ -1573,6 +1588,11 @@
         {
           "route_id": "video_create_direct",
           "workflow_id": "short_video_skill:video_create_direct",
+          "stage_id": "verify"
+        },
+        {
+          "route_id": "video_create_from_storyboard",
+          "workflow_id": "short_video_skill:video_create_from_storyboard",
           "stage_id": "verify"
         },
         {

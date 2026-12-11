@@ -4,11 +4,16 @@
 from __future__ import annotations
 
 import json
+import importlib.util
 import sys
 import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from _legacy_support import skip
+
+if importlib.util.find_spec("evalscope") is None:
+    skip("EvalScope is installed only in the dedicated evaluation virtualenv")
 
 import evalscope  # noqa: E402
 from evalscope import TaskConfig, run_task  # noqa: E402

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 from typing import Any
 
@@ -239,7 +240,45 @@ async def _execute_stage(
     call_id = f"eval-{suffix}"
     with use_gateway_approvals([approval]):
         with use_gateway_call_id(call_id):
-            result = await registry.execute(tool_name, params)
+            trace = getattr(runtime, "_eval_trace", None)
+            if trace is not None:
+                trace.add(
+                    "tool_call_started",
+                    tool_name=tool_name,
+                    arguments=params,
+                    call_id=call_id,
+                )
+            started = time.monotonic()
+            try:
+                result = await registry.execute(tool_name, params)
+            except Exception as exc:
+                if trace is not None:
+                    trace.add(
+                        "tool_call_finished",
+                        tool_name=tool_name,
+                        arguments=params,
+                        call_id=call_id,
+                        result_preview="",
+                        elapsed_ms=round(
+                            (time.monotonic() - started) * 1000, 3),
+                        error=f"{type(exc).__name__}: {exc}",
+                    )
+                raise
+            if trace is not None:
+                trace.add(
+                    "tool_call_finished",
+                    tool_name=tool_name,
+                    arguments=params,
+                    call_id=call_id,
+                    result_preview=str(result)[:1000],
+                    elapsed_ms=round(
+                        (time.monotonic() - started) * 1000, 3),
+                    error=(
+                        str(result)
+                        if str(result).lstrip().startswith("Error")
+                        else ""
+                    ),
+                )
     observation = runtime.observe(
         [ToolCall(call_id, tool_name, params)],
         {call_id: result},
@@ -291,6 +330,7 @@ async def run_multi_skill_case(
         workflows=workflows,
         capabilities=capabilities,
     )
+    runtime._eval_trace = trace
     trace.add(
         "skill_sequence_selected",
         skills=[step.skill for step in steps],

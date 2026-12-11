@@ -217,6 +217,72 @@ def _execution_class(tool_name: str) -> str:
     return "safe_probe" if tool_name in SAFE_PROBES else "controlled"
 
 
+MCP_TOOL_COPY: dict[str, tuple[str, str]] = {
+    "asr": ("Transcribe media audio into timestamped ASR segments.",
+            "Use when the selected workflow needs transcript text or spoken segments."),
+    "check_film": ("Check a complete shot plan and report errors, warnings and undetermined facts.",
+                   "Use as a system self-check before a film plan is accepted or rendered."),
+    "check_shot_code": ("Validate one generated TSX shot before it is committed.",
+                        "Use as a system preflight for import, purity and declared-field checks."),
+    "correct_transcript": ("Correct ASR text while preserving segment ids and timestamps.",
+                           "Use after ASR when transcript typos or names must be repaired."),
+    "dag_contract": ("Return the Storyline node DAG, dependencies and merge semantics.",
+                     "Use only for system discovery, diagnostics or contract validation."),
+    "filter_clips": ("Filter analyzed clips against the user's content requirements.",
+                     "Use when the workflow must select relevant clips before grouping."),
+    "generate_ai_transition": ("Generate transition clips between adjacent groups.",
+                               "Use before an AI-transition timeline render."),
+    "generate_script": ("Generate narration and grouped script content from selected clips.",
+                        "Use when a selected or supplied script is needed before voice or timeline."),
+    "generate_voiceover": ("Generate narration audio for grouped script segments.",
+                           "Use when the timeline needs synthesized voiceover audio."),
+    "group_clips": ("Group selected clips into an ordered narrative structure.",
+                    "Use when clips must be sequenced before script or timeline planning."),
+    "load_media": ("Resolve material ids into media metadata and workspace references.",
+                   "Use at the start of any material-based editing workflow."),
+    "patch_video": ("Apply precise pointer-based edits to an existing rendered timeline.",
+                    "Use for localized subtitle, clip, overlay or voice changes without a full rerender."),
+    "plan_timeline": ("Plan a standard timeline from clips, script, voice and BGM.",
+                      "Use for the base timeline path."),
+    "plan_timeline_ai_transition": ("Plan a timeline that includes generated AI transitions.",
+                                    "Use when AI transition clips are part of the approved edit."),
+    "plan_timeline_pro": ("Plan a timeline with recommended transitions and caption styling.",
+                          "Use when advanced timeline styling is requested."),
+    "preview_caption": ("Render a caption-style preview image.",
+                        "Use from the system preview endpoint, not as a general writing tool."),
+    "preview_shot": ("Render representative still frames and describe their visible content.",
+                     "Use as a system self-check before committing a generated shot."),
+    "preview_voice": ("Synthesize a short voice sample for a selected voice profile.",
+                      "Use from the system voice-preview endpoint."),
+    "read_node_history": ("Read a previously materialized node artifact from the Storyline store.",
+                          "Use only when a downstream workflow needs an existing upstream artifact."),
+    "render_status": ("Read render job status, progress and final output references.",
+                      "Use to poll long-running render jobs."),
+    "render_video": ("Render an approved timeline into a playable video.",
+                     "Use at the final material-video output stage."),
+    "render_web": ("Render HTML, CSS, JavaScript or a URL into a video.",
+                   "Use for standalone web or dashboard animation output."),
+    "script_template_rec": ("Recommend narration structure templates from analyzed clips.",
+                            "Use before script generation when a narrative template is needed."),
+    "search_media": ("Search the material library by content, kind and user ownership.",
+                     "Use when the user has not supplied all required material ids."),
+    "select_BGM": ("Select background music matching the request and available material library.",
+                   "Use before timeline planning when background music is required."),
+    "speech_rough_cut": ("Build rough spoken-content clips from ASR segments.",
+                         "Use after ASR when speech-driven rough cuts are required."),
+    "split_shots": ("Split loaded media into scene or shot clips.",
+                    "Use before clip understanding, filtering or grouping."),
+    "text_rec": ("Recommend caption or text-effect styles for grouped clips.",
+                 "Use before professional timeline planning when text styling decisions are needed."),
+    "transition_rec": ("Recommend transition styles for grouped clips.",
+                       "Use before professional timeline planning when transition decisions are needed."),
+    "understand_clips": ("Analyze clips and produce visual/content captions.",
+                         "Use after shot splitting and before filtering or grouping."),
+    "write_short_shots": ("Write shot code, validate rendered stills and persist a short-film project.",
+                          "Use only inside the atomic short-film system workflow."),
+}
+
+
 def build_mcp_capability_rows(
     inventory_path: str | Path = DEFAULT_INVENTORY,
     capabilities_path: str | Path = DEFAULT_CAPABILITIES,
@@ -248,14 +314,16 @@ def build_mcp_capability_rows(
                     "MCP tool is already mapped", tool=tool_name)],
             )
         surface = _surface_for(tool_name)
+        description, use_when = MCP_TOOL_COPY.get(
+            tool_name,
+            (f"Storyline MCP tool: {tool_name}",
+             "Use only when the selected workflow exposes this tool."),
+        )
         generated.append({
             "id": f"storyline.{tool_name}",
             "tool": tool_name,
-            "description": f"Storyline MCP capability: {tool_name}",
-            "use_when": [
-                "The real Storyline MCP server exposes this tool and the "
-                "current Stage or system policy requires it.",
-            ],
+            "description": description,
+            "use_when": [use_when],
             "avoid_when": [
                 "The MCP server is disconnected or the tool is outside the "
                 "selected Stage/tool surface.",

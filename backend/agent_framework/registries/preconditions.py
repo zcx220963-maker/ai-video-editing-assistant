@@ -30,12 +30,12 @@ class PreconditionChecker:
         self.storage = storage
 
     @staticmethod
-    def _film(film_id: str) -> dict[str, Any] | None:
+    def _film(film_id: str, user_id: str = "") -> dict[str, Any] | None:
         if not film_id:
             return None
         try:
             from open_storyline.simple import project
-            return project.load(film_id)
+            return project.load(film_id, user_id=user_id)
         except Exception:  # noqa: BLE001
             return None
 
@@ -53,19 +53,22 @@ class PreconditionChecker:
             requirement = str(getattr(item, "name", item) or "")
             declared_code = str(getattr(item, "code", "") or "").strip()
             if requirement == "film.exists":
-                film = film or self._film(str(arguments.get("film_id") or ""))
+                film = film or self._film(
+                    str(arguments.get("film_id") or ""), user_id)
                 if film is None:
                     failures.append(PreconditionFailure(
                         declared_code or requirement,
                         f"找不到影片工程：{arguments.get('film_id') or '(空)'}"))
             elif requirement == "film.has_object_key":
-                film = film or self._film(str(arguments.get("film_id") or ""))
+                film = film or self._film(
+                    str(arguments.get("film_id") or ""), user_id)
                 if film is not None and not str(film.get("object_key") or ""):
                     failures.append(PreconditionFailure(
                         declared_code or requirement,
                         "影片工程还没有可替换音轨的成片对象"))
             elif requirement == "film.subtitles_verified":
-                film = film or self._film(str(arguments.get("film_id") or ""))
+                film = film or self._film(
+                    str(arguments.get("film_id") or ""), user_id)
                 if film is not None and not film.get("subtitles"):
                     failures.append(PreconditionFailure(
                         declared_code or requirement,
@@ -89,9 +92,14 @@ class PreconditionChecker:
                     if name.startswith("mat-"):
                         get = getattr(materials, "get", None)
                         row = await _maybe_await(get(name)) if callable(get) else None
+                        kind = str((row or {}).get("kind") or "")
                         found = bool(
                             row
-                            and str(row.get("kind") or "") == "audio"
+                            and (
+                                kind == "audio"
+                                or (kind == "video"
+                                    and bool(row.get("has_audio")))
+                            )
                             and (not user_id
                                  or str(row.get("owner_user_id") or "") in ("", user_id))
                         )
@@ -119,11 +127,15 @@ class PreconditionChecker:
                             try:
                                 rows = await _maybe_await(lister(
                                     user_id, "", conv_id=None,
-                                    kinds=("audio",), limit=5))
+                                    kinds=("audio", "video"), limit=8))
                                 available = [
                                     str(row.get("filename") or row.get("id") or "")
                                     for row in rows
                                     if isinstance(row, Mapping)
+                                    and (
+                                        str(row.get("kind") or "") == "audio"
+                                        or bool(row.get("has_audio"))
+                                    )
                                 ]
                             except Exception:  # noqa: BLE001
                                 available = []
@@ -135,8 +147,8 @@ class PreconditionChecker:
                                 item for item in available if item)
                         failures.append(PreconditionFailure(
                             declared_code or requirement,
-                            f"找不到当前用户可用的音频：{name}{suffix}。"
-                            "请先让用户选择已有配乐或上传音频。"))
+                            f"找不到当前用户可用的音频或含音轨视频：{name}{suffix}。"
+                            "请先让用户选择已有配乐、上传音频或含音轨视频。"))
                 elif self.storage is not None and name.startswith("mat-"):
                     try:
                         get = getattr(materials, "get", None)
@@ -145,12 +157,17 @@ class PreconditionChecker:
                             row = await row
                     except Exception:  # noqa: BLE001
                         row = None
-                    if (row is None or str(row.get("kind") or "") != "audio"
+                    kind = str((row or {}).get("kind") or "")
+                    usable = (
+                        kind == "audio"
+                        or (kind == "video" and bool(row.get("has_audio")))
+                    )
+                    if (row is None or not usable
                             or (user_id and str(row.get("owner_user_id") or "")
                                 not in ("", user_id))):
                         failures.append(PreconditionFailure(
                             declared_code or requirement,
-                            f"找不到当前用户可用的音频素材：{name}"))
+                            f"找不到当前用户可用的音频或含音轨视频素材：{name}"))
             elif requirement == "object_storage.available":
                 if self.storage is None:
                     failures.append(PreconditionFailure(

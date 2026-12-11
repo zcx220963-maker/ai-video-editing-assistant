@@ -24,6 +24,9 @@ from pathlib import Path
 from typing import Any
 
 from ..motion import remotion_client as rc
+from ..simple_runtime.kernel_helpers import (
+    cache_key, clamp_seconds, extract_code, frames_of, norm_aspect, props_of,
+)
 from .fixes import before_lint      # 确定性修补：必须在 lint 之前（见 fixes.py）
 
 DEFAULT_SECONDS = 6.0
@@ -104,50 +107,6 @@ _SYSTEM = """你是做动态图形的。写**一个** Remotion 组件，把用�
 `@dg/motion` 的 `useT / lerp / seg / E`；`@dg/tokens` 的 `TOKENS`；
 `@dg/lib/draw/*` 的 Arrow / Book / Building / Chart / Clock / Coin / Crown /
 Face / Figure / Gear / Machine / Scale / Vehicle。"""
-
-
-_FENCE_RE = re.compile(r"```(?:tsx|ts|jsx|javascript|typescript)\s*\n(.*?)```", re.S)
-_ANY_FENCE_RE = re.compile(r"```[a-zA-Z]*\s*\n(.*?)```", re.S)
-
-
-def extract_code(text: str) -> str:
-    """从回话里取那段 TSX：先认语言标记明确的块，其次最长的块，最后从首个 import 起。"""
-    blocks = [b.strip() for b in _FENCE_RE.findall(text or "") if b.strip()]
-    if not blocks:
-        blocks = [b.strip() for b in _ANY_FENCE_RE.findall(text or "") if b.strip()]
-    if blocks:
-        return max(blocks, key=len)
-    raw = (text or "").strip()
-    at = raw.find("import ")
-    return raw[at:].strip() if at >= 0 else ""
-
-
-def clamp_seconds(value: Any) -> float:
-    try:
-        v = float(value)
-    except (TypeError, ValueError):
-        v = DEFAULT_SECONDS
-    return max(MIN_SECONDS, min(MAX_SECONDS, v))
-
-
-def norm_aspect(value: Any) -> str:
-    v = str(value or "").strip().lower()
-    return v if v in ASPECTS else DEFAULT_ASPECT
-
-
-def frames_of(seconds: float, fps: int) -> int:
-    return max(1, int(round(seconds * fps)))
-
-
-def props_of(seconds: float, aspect: str, fps: int = DEFAULT_FPS) -> dict[str, Any]:
-    return {"durationInFrames": frames_of(seconds, fps), "fps": int(fps),
-            "aspect": norm_aspect(aspect), "text": ""}
-
-
-def cache_key(code: str, *, aspect: str, fps: int, frames: int) -> str:
-    """产物身份：同一段代码 + 同一组注入参数 = 同一份像素。"""
-    blob = f"{aspect}|{fps}|{frames}|{code}".encode("utf-8")
-    return hashlib.sha256(blob).hexdigest()[:16]
 
 
 #: 进程内只绑一次存储：命令行跑这条链时没有 `_boot()` 替我们绑，

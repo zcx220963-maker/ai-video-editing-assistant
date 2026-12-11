@@ -19,6 +19,7 @@ from evalscope_project.report import (  # noqa: E402
     replay_hash,
     write_canonical_report,
 )
+from evalscope_project.trace_report import build_report  # noqa: E402
 
 
 _checks = 0
@@ -62,6 +63,12 @@ def main() -> int:
                 "tool_surface": [],
                 "llm_calls": 0,
                 "physical_calls": 0,
+                "final_answer": "final answer",
+                "metrics": {
+                    "latency_sec": 1.25,
+                    "total_tokens": 42,
+                    "cost_yuan": 0.00042,
+                },
                 "failure_reasons": [],
             }), encoding="utf-8")
             trace_path.write_text(
@@ -83,12 +90,24 @@ def main() -> int:
             sidecar_index_path=index_path,
             output_root=root / "output",
             cases=cases,
+            provenance={
+                "fixture_hash": "fixture-hash",
+                "evaluation_source_hash": "eval-source-hash",
+                "prompt_fingerprint": "prompt-hash",
+                "registry_hashes": {"capabilities": "cap-hash"},
+            },
         )
         second = build_canonical_report(
             manifest_path=manifest_path,
             sidecar_index_path=index_path,
-            output_root=root / "output",
+            output_root=root / "output-replay",
             cases=cases,
+            provenance={
+                "fixture_hash": "fixture-hash",
+                "evaluation_source_hash": "eval-source-hash",
+                "prompt_fingerprint": "prompt-hash",
+                "registry_hashes": {"capabilities": "cap-hash"},
+            },
         )
         check(
             first["reported_cases"] == 40
@@ -105,7 +124,7 @@ def main() -> int:
         )
         check(
             replay_hash(first) == replay_hash(second),
-            "canonical report replay hash excludes generated_at",
+            "canonical report replay hash excludes timing and output paths",
         )
         output = root / "output" / "canonical_report.json"
         write_canonical_report(output, first)
@@ -115,9 +134,38 @@ def main() -> int:
             and persisted["reported_cases"] == 40,
             "canonical report writes atomically with stable hash",
         )
+        first_case = first["cases"][0]
+        check(
+            first_case["final_answer"] == "final answer"
+            and first_case["metrics"]["total_tokens"] == 42
+            and first_case["metrics"]["cost_yuan"] == 0.00042
+            and first_case["trace_complete"] is True,
+            "canonical report preserves answer, cost and trace completeness",
+        )
+        check(
+            first["provenance"]["fixture_hash"] == "fixture-hash"
+            and first["provenance"]["evaluation_source_hash"]
+            == "eval-source-hash"
+            and first["provenance"]["registry_hashes"]["capabilities"]
+            == "cap-hash",
+            "canonical report carries fixture, source and registry hashes",
+        )
         check(
             not list(output.parent.glob("*.tmp")),
             "canonical report leaves no temporary files",
+        )
+        trace_output = root / "output" / "project_trace_report.html"
+        build_report(
+            sidecar_root=sidecar_root,
+            output=trace_output,
+            title="Test Agent Trace",
+        )
+        trace_html = trace_output.read_text(encoding="utf-8")
+        check(
+            "Test Agent Trace" in trace_html
+            and cases[0].case_id in trace_html
+            and "40" in trace_html,
+            "project sidecar trace report is generated with the evaluation run",
         )
 
     print(f"\n{_checks - _fails}/{_checks} passed")

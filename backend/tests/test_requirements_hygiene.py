@@ -60,6 +60,8 @@ WHITELIST: dict[str, str] = {
                   "跑的子进程，不是 backend/ 的 import。本仓源码只有 "
                   "`tools/skill_deps.py` 把它列进预检清单（字符串，不是 import），"
                   "那正是「声明在环境里、由别处的代码用」这一档",
+    "websockets": "Uvicorn 的 WebSocket 传输实现，由 uvicorn 运行时 import；"
+                  "本仓代码只通过 Starlette/FastAPI 的 WebSocket API 使用它",
 }
 
 #: §3.6 登记为「本仓自持」的手写件：金样测试文件里必须有对应标记。

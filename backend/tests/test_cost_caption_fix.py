@@ -39,6 +39,13 @@ from agent_framework.render_gate import motion_summary               # noqa: E40
 from agent_framework.run_state import RunState                       # noqa: E402
 from open_storyline.motion import code_render as cr                # noqa: E402
 from open_storyline.motion import code_spec as cs                  # noqa: E402
+from _legacy_support import skip_if_missing
+
+skip_if_missing(
+    [Path(__file__).resolve().parents[1] /
+     "examples/retired/motion_explainer/SKILL.md"],
+    reason="retired motion_explainer skill",
+)
 
 _fails = 0
 _checks = 0

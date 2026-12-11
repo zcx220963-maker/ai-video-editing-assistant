@@ -434,8 +434,8 @@
       "binding_kind": "native",
       "binding_tool": "make_short_video",
       "binding_priority": 100,
-      "input_schema_digest": "bf929c040e05fa9aa050283fd20bf8bba0680bb4f897b3d0b27b8fe96140fef8",
-      "runtime_schema_digest": "bf929c040e05fa9aa050283fd20bf8bba0680bb4f897b3d0b27b8fe96140fef8"
+      "input_schema_digest": "05f9f021376137ef3d4d5b42a481e112dcd4e9e83dab41d45217614930179314",
+      "runtime_schema_digest": "05f9f021376137ef3d4d5b42a481e112dcd4e9e83dab41d45217614930179314"
     },
     {
       "canonical_name": "plan_editing_team",

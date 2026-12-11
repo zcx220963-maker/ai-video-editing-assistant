@@ -1,5 +1,6 @@
 import { ESLint } from 'eslint';
 import tsParser from '@typescript-eslint/parser';
+import globals from 'globals';
 import { dgPlugin, RESTRICTED_GLOBALS, RESTRICTED_SYNTAX } from './lint-rules.mjs';
 
 /** 每一次 lint 都按「这一镜声明了哪些字段」现配一份规则表。
@@ -21,6 +22,7 @@ function makeEslint(rules) {
         ecmaVersion: 2022,
         sourceType: 'module',
         parserOptions: { ecmaFeatures: { jsx: true } },
+        globals: { ...globals.browser },
       },
       plugins: { dg: dgPlugin },
       rules,
@@ -66,6 +68,9 @@ function commonRules() {
     // 的 `no-redeclare` 在 TS 解析器下就能报这一句（`'x' is already defined.`），
     // 零成本、不误伤（它只认同一作用域里的重复绑定）。
     'no-redeclare': 'error',
+    // 真机：镜头里直接引用未定义的 figurePath，旧规则全绿，打包后才在
+    // 浏览器里抛 ReferenceError。no-undef 在打包前拦下这类自由标识符。
+    'no-undef': 'error',
   };
 }
 

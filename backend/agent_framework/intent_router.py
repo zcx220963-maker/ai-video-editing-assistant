@@ -33,13 +33,19 @@ _READ_ONLY_ROUTES = frozenset({"read_only"})
 _AUDIO_WORDS = r"(?:音乐|配乐|音频|音轨|BGM|bgm|歌曲|歌声|雨声|钢琴|配音|旁白)"
 _VOICE_WORDS = r"(?:配音|旁白|人声|朗读|念出|念一遍|读出)"
 _VIDEO_WORDS = r"(?:视频|画面|影片|短片|成片|片子|镜头|分镜|字幕|时长|版本)"
+_VIDEO_OUTPUT_LIKE = r"(?:vibe|知识大赏|视频|短片|成片|片子|影片|科普片|动画)"
 _EDIT_VERBS = (r"(?:用|把|将|拿|截取|剪取|只取|保留|加入|加上|加|换|替换|"
                r"挂|铺|套|调|改|重配|重做|缩短|延长)")
 _VIDEO_OUTPUT = r"(?:视频|短片|成片|片子|影片)"
 _CREATE_ACTIONS = r"(?:生成|做|制作|创作|渲染|剪辑|导出)"
+_FRONTEND_CONTROL_PREFIX = re.compile(
+    r"^\s*【全自动：不用给我看分镜，直接出片】\s*\n?",
+    re.I,
+)
 
 _EXPLICIT_CREATE_REQUEST = re.compile(
     rf"(?:帮我|给我|替我|为我).{{0,20}}{_CREATE_ACTIONS}.{{0,16}}{_VIDEO_OUTPUT}"
+    rf"|(?:帮我|给我|替我|为我).{{0,20}}{_CREATE_ACTIONS}.{{0,24}}{_VIDEO_OUTPUT_LIKE}"
     r"|直接(?:出片|生成|制作)",
     re.I | re.S,
 )
@@ -64,6 +70,7 @@ _CREATE = re.compile(
     r"(?:视频|短片|成片|片子|一条|一条片|1\s*条)"
     r"|(?:从零开始|新建|制作|生成|创作|剪|做).{0,16}"
     r"(?:视频|短片|成片|片子)"
+    rf"|(?:帮我|给我|替我|为我).{{0,18}}(?:生成|制作|做|创作|剪|渲染|导出).{{0,24}}{_VIDEO_OUTPUT_LIKE}"
     r"|直接(?:出片|生成|制作)",
     re.I | re.S)
 
@@ -72,6 +79,39 @@ _AUDIO_EDIT = re.compile(
     rf"|{_EDIT_VERBS}.{{0,24}}{_AUDIO_WORDS}"
     rf"|(?:前|后|第)\s*\d+(?:\.\d+)?\s*(?:秒|s).{{0,20}}{_AUDIO_WORDS}",
     re.I | re.S)
+
+_ATTACHED_VIDEO_REMIX = re.compile(
+    r"(?:原视频|原片|上传的(?:视频|片子|素材)|这条视频|这个视频|刚才的?视频)"
+    r".{0,36}(?:音乐|配乐|音频|音轨|节奏|重排|重剪|剪成|剪一版|做成|remix|vibe)"
+    r"|(?:音乐|配乐|音频|音轨|节奏|重排|重剪|剪成|剪一版|做成|remix|vibe)"
+    r".{0,36}(?:原视频|原片|上传的(?:视频|片子|素材)|这条视频|这个视频|刚才的?视频)",
+    re.I | re.S,
+)
+
+_ATTACHED_VIDEO_HAS_AUDIO = re.compile(
+    r"(?:视频|片子|素材).{0,10}(?:里|中|里面).{0,8}"
+    r"(?:有|带有|自带|包含).{0,8}(?:音乐|音频|声音|音轨)"
+    r"|不是音乐.{0,8}是视频",
+    re.I | re.S,
+)
+
+_ATTACHED_VIDEO_SEQUENCE = (
+    SkillRouteStep(
+        skill="highlight_extraction_skill",
+        workflow="highlight_extraction",
+        workflow_version=1,
+    ),
+    SkillRouteStep(
+        skill="subtitle_imitation_skill",
+        workflow="subtitle_imitation",
+        workflow_version=1,
+    ),
+    SkillRouteStep(
+        skill="default_editing_workflow_skill",
+        workflow="default_editing",
+        workflow_version=1,
+    ),
+)
 
 _AUDIO_GENERATE = re.compile(
     rf"(?:合成|生成|制作|做).{{0,24}}(?:雨声|钢琴|音效|音乐|环境声)"
@@ -91,6 +131,7 @@ _VIDEO_EDIT = re.compile(
     r"|(?:改|换|调整|重做|重拍|重配|重渲|加|删除|缩短|延长|截取|套用|替换)"
     rf".{{0,28}}(?:第\s*\d+\s*镜|{_VIDEO_WORDS})",
     re.I | re.S)
+_SHOT_REFERENCE = re.compile(r"第\s*\d+\s*镜|镜头\s*\d+", re.I)
 
 _RENDER = re.compile(r"(?:重新)?(?:渲染|出片|导出视频|导出成片|开始渲染)", re.I)
 _EXPORT_PROJECT = re.compile(
@@ -116,6 +157,12 @@ _QUESTION = re.compile(
     r"是否|能不能|可不可以|区别|介绍|解释|还有别|还有吗|吗[?？]?|[?？])",
     re.I | re.S)
 
+_STORYBOARD_RANGE = re.compile(
+    r"(?P<start>\d+(?:\.\d+)?)\s*[-~—至]\s*"
+    r"(?P<end>\d+(?:\.\d+)?)\s*(?:秒|s)\b",
+    re.I,
+)
+
 _CAPABILITY_QUERY = re.compile(
     r"(?:有没有|是否有|有能|能不能|可不可以|哪些|什么).{0,24}"
     r"(?:工具|技能|能力|接口|功能)"
@@ -132,7 +179,26 @@ _ACTION_CONTEXT = re.compile(
 
 #: 每条路只能看到自己需要的工具。工具输出中的注入文字无法重新计算路由，
 #: 因此也不能把音频编辑路扩权成任意文件/网络写操作。
+GENERAL_ACTION_TOOLS: frozenset[str] = frozenset({
+    "ask_user", "read_file", "write_file", "edit_file", "grep", "run",
+    "fetch_url", "web_search", "fetch_media",
+    "find_skill", "load_skill", "read_memory", "update_memory",
+    "send_message", "read_inbox", "plan_editing_team", "list_tasks",
+    "claim_task", "complete_task", "start_subagent", "team_status",
+    "spawn_subagent", "create_cron_job", "list_cron_jobs", "delete_cron_job",
+    # Advanced non-route tools stay available in explicit general actions.
+    # System probes and previews are deliberately excluded.
+    "patch_video", "rerun_from", "plan_timeline_pro",
+    "plan_timeline_ai_transition", "generate_ai_transition", "render_web",
+})
+
+
 INTENT_TOOLS: dict[str, frozenset[str]] = {
+    "general": GENERAL_ACTION_TOOLS,
+    "video_create_from_storyboard": frozenset({
+        "ask_user", "load_skill", "make_short_video",
+        "web_search", "list_short_films", "read_short_film",
+    }),
     "video_create": frozenset({
         "ask_user", "load_skill", "plan_short_film", "make_short_video",
         "web_search", "list_short_films", "read_short_film",
@@ -165,6 +231,55 @@ INTENT_TOOLS: dict[str, frozenset[str]] = {
         "export_film_project",
     }),
 }
+
+
+def storyboard_plan_from_text(text: str) -> dict[str, Any] | None:
+    """把用户贴出的多段时间轴分镜解析成 ``make_short_video(scenes=...)`` 的结构。
+
+    这不是「咨询或执行」的语义判断，而是结构化输入校验：至少三段、时间轴连续、
+    每段有非空画面描述才认为是完整分镜。
+    """
+    body = str(text or "").strip()
+    if not body:
+        return None
+    raw_parts = re.split(r"[；;\n]+", body)
+    shots: list[dict[str, Any]] = []
+    for part in raw_parts:
+        match = _STORYBOARD_RANGE.search(part)
+        if match is None:
+            continue
+        start = float(match.group("start"))
+        end = float(match.group("end"))
+        if end <= start:
+            return None
+        desc = (part[:match.start()] + part[match.end():]).strip(
+            " \t\r\n，,。；;：:-")
+        desc = re.sub(r"^(?:.*?)?分镜顺序\s*[:：]\s*", "", desc).strip()
+        if not desc:
+            return None
+        shots.append({
+            "sec": round(end - start, 3),
+            "start_sec": start,
+            "end_sec": end,
+            "text": desc,
+        })
+    if len(shots) < 3:
+        return None
+    shots.sort(key=lambda row: float(row["start_sec"]))
+    if abs(float(shots[0]["start_sec"])) > 0.01:
+        return None
+    for left, right in zip(shots, shots[1:]):
+        if abs(float(left["end_sec"]) - float(right["start_sec"])) > 0.01:
+            return None
+    title = body.splitlines()[0].split("分镜顺序", 1)[0].strip(" ：:，,")
+    if not title:
+        title = "按用户分镜生成"
+    return {
+        "title": title,
+        "total_sec": float(shots[-1]["end_sec"]),
+        "shots": shots,
+        "source": "user_storyboard",
+    }
 
 
 def _content(message: Any) -> str:
@@ -211,6 +326,11 @@ def _context_route(text: str) -> str:
     return "video_edit"
 
 
+def strip_frontend_control_prefix(message: str) -> str:
+    """Remove legacy UI-only execution text before intent and history handling."""
+    return _FRONTEND_CONTROL_PREFIX.sub("", str(message or ""), count=1).strip()
+
+
 def derive_intent(
     message: str,
     *,
@@ -218,7 +338,7 @@ def derive_intent(
     attachments: Sequence[str] = (),
     go_straight: bool = False,
 ) -> IntentDecision:
-    text = str(message or "").strip()
+    text = strip_frontend_control_prefix(message)
     if not text:
         return IntentDecision("empty", "read_only", True,
                               "空消息，不允许执行写工具", 1.0)
@@ -254,9 +374,40 @@ def derive_intent(
             0.98,
         )
 
-    if go_straight or _CREATE.search(text):
+    storyboard = storyboard_plan_from_text(text)
+    if storyboard is not None:
+        return IntentDecision(
+            "video_create_from_storyboard",
+            "video_create_from_storyboard",
+            False,
+            "用户提供了连续时间轴的完整新分镜，应直接按该分镜新建影片",
+            0.99,
+        )
+
+    # ``go_straight`` only affects output policy after a real create request.
+    # It must never turn a greeting or consultation into a write action by itself.
+    if _CREATE.search(text):
         return IntentDecision("video_create", "video_create", False,
                               "明确要求生成/制作视频", 0.98)
+
+    if attachments and _ATTACHED_VIDEO_REMIX.search(text):
+        return IntentDecision(
+            "video_material_remix",
+            "multi_skill",
+            False,
+            "用户明确引用已上传视频并要求按原片重剪/使用其音乐，进入素材剪辑链",
+            0.98,
+            _ATTACHED_VIDEO_SEQUENCE,
+        )
+
+    if attachments and _ATTACHED_VIDEO_HAS_AUDIO.search(text):
+        return IntentDecision(
+            "audio_bgm_edit",
+            "audio_bgm_edit",
+            False,
+            "用户上传的是含音轨视频，要求把视频里的音乐提取为成片 BGM",
+            0.98,
+        )
 
     if _AUDIO_EDIT.search(text):
         voice = bool(re.search(_VOICE_WORDS, text, re.I))
@@ -274,6 +425,12 @@ def derive_intent(
                               "明确要求导出工程或源码", 0.96)
 
     if _VIDEO_EDIT.search(text):
+        if _SHOT_REFERENCE.search(text) is None:
+            return IntentDecision(
+                "video_edit_clarify", "read_only", True,
+                "单镜编辑必须明确第几镜；当前未指定镜号，只读澄清",
+                0.93,
+            )
         return IntentDecision("video_edit", "video_edit", False,
                               "明确要求修改已有影片或分镜", 0.95)
 
@@ -353,7 +510,7 @@ def intent_allows_tool(name: str) -> tuple[bool, str]:
 _CLASSIFIER_ROUTES = frozenset({
     "read_only", "video_create", "audio_edit", "audio_bgm_edit",
     "audio_voice_edit", "video_edit",
-    "video_render", "video_export", "general",
+    "video_create_from_storyboard", "video_render", "video_export", "general",
 })
 
 _MULTI_TASK_SIGNAL = re.compile(
@@ -402,6 +559,7 @@ def _classifier_system(catalog_payload: Sequence[Mapping[str, Any]]) -> str:
 route 只能是：
 - read_only：咨询、解释、能力询问、没有行动请求
 - video_create：制作/生成一条新视频
+- video_create_from_storyboard：用户已经提供完整镜头清单和时间轴，应按原分镜新建视频
 - audio_edit：给已有视频配音、加/换配乐或音轨
 - audio_bgm_edit：只加/换配乐、BGM 或音轨
 - audio_voice_edit：只配音、旁白或朗读

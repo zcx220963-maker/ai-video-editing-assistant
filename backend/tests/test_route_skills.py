@@ -35,7 +35,7 @@ from agent_framework.session import Session  # noqa: E402
 from agent_framework.storage import build_storage  # noqa: E402
 from agent_framework.tool import Tool, ToolRegistry  # noqa: E402
 from agent_framework.video_policy import (  # noqa: E402
-    derive_video_policy, use_video_policy,
+    VideoPolicy, derive_video_policy, use_video_policy,
 )
 from open_storyline.simple import project  # noqa: E402
 
@@ -458,6 +458,8 @@ async def main() -> int:
             stage, "c3", "film.inspect",
             {"ok": True, "verified_result": {"film_id": "film-1"}})})
     check(changed.advanced and stage.all_done, "核验成功后 Workflow 完成")
+    check(stage.tool_registry(tools, user_id="u").tool_names == [],
+          "Workflow 完成后工具面必须完全关闭")
 
     missing_stage = StageRuntime(
         route_id="audio_bgm_edit", workflow=workflow,
@@ -508,7 +510,7 @@ async def main() -> int:
     agent.intent_classifier = None
     await agent.handle("u", "c", "用这个音乐的前 8 秒")
     check(set(runner.seen) == {
-        "ask_user", "list_short_films", "read_short_film"},
+        "list_short_films", "read_short_film"},
         f"Agent 入口直接进入 Stage 1 工具面：{runner.seen}")
     check(runner.stage is not None
           and runner.stage.workflow.id == "bgm_edit",
@@ -547,11 +549,15 @@ async def main() -> int:
           "直接出片选择 video_create_direct")
     with use_video_policy(direct_policy):
         direct_tools = direct_runtime.tool_registry(fake_tools, user_id="u")
-    check(set(direct_tools.tool_names) == {"ask_user", "make_short_video"},
+    check(set(direct_tools.tool_names) == {"make_short_video"},
           f"直接出片 Stage 不暴露分镜与研究工具：{direct_tools.tool_names}")
 
-    planned_policy = derive_video_policy(
-        "做一条 60 秒横屏片子，先给我看分镜")
+    planned_policy = VideoPolicy(
+        is_video=True,
+        hide_storyboard=False,
+        suppress_questions=False,
+        skip_confirmations=False,
+    )
     planned_intent = SimpleNamespace(intent="video_create", route="video_create")
     with use_video_policy(planned_policy):
         planned_runtime = await agent._stage_runtime_for_intent(
@@ -632,6 +638,49 @@ async def main() -> int:
     check(not planned_runtime.validate_tool_call(
               "make_short_video", {"scenes": approved_plan}),
           "★ 只有与确认 plan 哈希一致的 scenes 才允许出片")
+
+    auto_policy = VideoPolicy(
+        is_video=True,
+        hide_storyboard=False,
+        suppress_questions=True,
+        skip_confirmations=True,
+        wants_storyboard=True,
+    )
+    with use_video_policy(auto_policy):
+        auto_runtime = await agent._stage_runtime_for_intent(
+            planned_intent, Session(user_id="u", conversation_id="c"),
+            auto_policy)
+        auto_plan_tools = auto_runtime.tool_registry(fake_tools, user_id="u")
+    check(
+        "plan_short_film" in auto_plan_tools.tool_names
+        and "ask_user" not in auto_plan_tools.tool_names,
+        "自动执行的分镜 Stage 物理移除 ask_user",
+    )
+    with use_video_policy(auto_policy):
+        auto_plan_obs = auto_runtime.observe(
+            [SimpleNamespace(id="auto-plan", name="plan_short_film")],
+            {"auto-plan": gateway_result(
+                auto_runtime, "auto-plan", "video.storyboard",
+                storyboard_envelope(approved_plan))})
+    check(
+        auto_plan_obs.advanced
+        and auto_runtime.stage_id == "create"
+        and set(auto_runtime.completed_stages)
+        == {"plan_storyboard", "confirm_storyboard"}
+        and auto_runtime.stage_outputs.get("approved_plan_hash"),
+        "自动执行时分镜确认 Stage 由代码直接批准并推进到 create："
+        f"advanced={auto_plan_obs.advanced} stage={auto_runtime.stage_id} "
+        f"completed={auto_runtime.completed_stages} "
+        f"missing={auto_plan_obs.missing_outputs} "
+        f"checks={auto_plan_obs.failed_checks}",
+    )
+    with use_video_policy(auto_policy):
+        auto_create_tools = auto_runtime.tool_registry(
+            fake_tools, user_id="u")
+    check(
+        set(auto_create_tools.tool_names) == {"make_short_video"},
+        f"自动执行 create Stage 只暴露写片工具：{auto_create_tools.tool_names}",
+    )
 
     for route_id, workflow_id, first_tools in (
         ("video_edit", "video_edit",
@@ -900,7 +949,8 @@ async def main() -> int:
             aspect="portrait", fps=30,
             plan={"title": "test", "shots": [{"text": "字幕"}]},
             secs=[8.0], kinds=["cut"], bodies=["<Shot/>"],
-            object_key="simple/u/old.mp4", audio="audio.m4a")
+            object_key="simple/u/old.mp4", audio="audio.m4a",
+            owner_user_id="u")
 
         real_storage = build_storage(
             "memory", workspace_root=Path(td) / "async-ws",
@@ -1035,7 +1085,7 @@ async def main() -> int:
         direct_llm = ScriptedLLM([
             ("tool", "make_short_video", {"prompt": "一分钟科普", "seconds": 60}),
             ("tool", "read_short_film", {"film_id": "film-1"}),
-            ("answer", "直接出片并核验完成。"),
+            ("answer", "直接出片并核验完成。想改某一镜就告诉我镜号。"),
         ])
         direct_once = AgentOnceRun(
             direct_llm, fake_tools, context_builder=ContextBuilder("BASE"),
@@ -1052,10 +1102,10 @@ async def main() -> int:
                 stage_runtime=direct_stage,
                 inquiry_read_only=False,
             )
-            direct_out, direct_stage = await continue_write_approvals(
-                direct_once, direct_stage, direct_session, direct_cp,
-                direct_out, tools=fake_tools, capabilities=caps2,
-                workflows=wfs2, sections=sections)
+        direct_pending = await direct_cp.awaiting_approval_for_session(
+            direct_session.session_id)
+        check(direct_pending is None and "已暂停" not in direct_out,
+              "全自动直接执行不弹通用写审批卡")
         direct_seen = [
             {d["function"]["name"] for d in defs}
             for defs in direct_llm.tools_seen
@@ -1066,6 +1116,10 @@ async def main() -> int:
         check("make_short_video" not in direct_seen[1]
               and "read_short_film" in direct_seen[1],
               f"直接出片完成后收回写工具并核验：{sorted(direct_seen[1])}")
+        check(direct_seen[2] == set(),
+              f"核验完成后最终答复轮不再暴露任何工具：{sorted(direct_seen[2])}")
+        check(len(direct_llm.tools_seen) == 3,
+              "交付后的可选修改说明不得触发第二次终答生成")
         check(direct_stage.all_done and "核验完成" in direct_out,
               f"直接出片闭环完成：{direct_out}")
 

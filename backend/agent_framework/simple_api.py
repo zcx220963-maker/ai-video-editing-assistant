@@ -241,14 +241,17 @@ async def _run_film(job: dict[str, Any], *, storage: Any,
         # 落一份**工程**（与对话里那三个工具共用同一份落盘）：网页做的片子，
         # 之后在对话里说"第 7 镜改一下"也能改；反过来也一样。
         try:
-            project.save(job["id"], code=got["code"], prompt=job["prompt"],
+            project.save(job["film_id"], code=got["code"], prompt=job["prompt"],
                          seconds=job["seconds"], aspect=job["aspect"],
                          fps=kernel.DEFAULT_FPS, plan=got["plan"], secs=got["secs"],
                          kinds=got["transitions"], bodies=got["bodies"],
                          audit=got.get("audit") or {},
                          coverage=got.get("coverage") or {}, calls=got["calls"],
                          rewritten=got.get("rewritten"), fallback=got.get("fallback"),
-                         mode=got.get("mode") or "")
+                         mode=got.get("mode") or "",
+                         owner_user_id=job["user_id"],
+                         conversation_id=job["conversation_id"],
+                         version_id=version_id, version_hash=revision_hash)
         except OSError:
             pass
         # 再留一份扁平副本：渲不出来时这是唯一能查的东西（16 次调用换来的）。
@@ -315,12 +318,13 @@ async def _run_film(job: dict[str, Any], *, storage: Any,
         if track is not None:
             try:
                 bundle = pipeline.save_voice_bundle(
-                    job["id"], vinfo,
+                    job["film_id"], vinfo,
                     voice_track=voice_track,
                     final_track=track,
                     bgm=bgm_meta,
                 )
-                project.update(job["id"], **bundle)
+                project.update(
+                    job["film_id"], user_id=job["user_id"], **bundle)
             except Exception:  # noqa: BLE001 —— 音频已经生成，工程元信息落盘不拦出片
                 logger.warning("配音工程信息落盘失败", exc_info=True)
 
@@ -333,7 +337,7 @@ async def _run_film(job: dict[str, Any], *, storage: Any,
         )
         try:
             made = await pipeline.render_and_publish(
-                job["id"], storage=storage, user_id=job["user_id"],
+                job["film_id"], storage=storage, user_id=job["user_id"],
                 code=got["code"], track=track,
                 audio_name="audio.m4a" if track else "")
         except KernelError as exc:
@@ -518,7 +522,7 @@ def register(app: Any, *, storage: Any, auth: Any,
             "created_at": time.time(),
             "user_id": user_id,
             "conversation_id": conversation_id,
-            "film_id": conversation_id,
+            "film_id": project.main_film_id(user_id, conversation_id),
             "prompt": prompt[:2000],
             "mode": mode,
             "style": style,

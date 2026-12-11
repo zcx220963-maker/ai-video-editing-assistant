@@ -63,6 +63,16 @@ class AgentHook:
     async def before_iteration(self, context: AgentHookContext) -> None:
         """每轮调用 LLM 之前。"""
 
+    async def on_llm_request(
+        self, context: AgentHookContext, messages: list, tools: list,
+    ) -> None:
+        """一次 LLM 请求即将发出。只允许旁路观测，不得修改请求。"""
+
+    async def on_llm_response(
+        self, context: AgentHookContext, response: Any, elapsed: float,
+    ) -> None:
+        """一次 LLM 调用返回。只允许旁路观测，不得修改响应。"""
+
     async def on_stream(self, context: AgentHookContext, delta: str) -> None:
         """LLM 流式输出每一段时。"""
 
@@ -130,6 +140,16 @@ class AgentHook:
         """最终内容生成后，可修改并返回。"""
         return content
 
+    async def on_run_end(
+        self, context: AgentHookContext, status: str, answer: str,
+    ) -> None:
+        """一次生产 run 收尾。"""
+
+    async def on_run_error(
+        self, context: AgentHookContext, error: BaseException,
+    ) -> None:
+        """一次生产 run 未正常收尾。"""
+
 
 class CompositeHook(AgentHook):
     """把生命周期节点转发给一组 Hook；async 节点吞掉单个异常并记录日志。"""
@@ -152,6 +172,26 @@ class CompositeHook(AgentHook):
                 raise
             except Exception:  # noqa: BLE001
                 logger.exception("AgentHook.before_iteration error in %s", type(h).__name__)
+
+    async def on_llm_request(
+        self, context: AgentHookContext, messages: list, tools: list,
+    ) -> None:
+        for h in self._hooks:
+            try:
+                await h.on_llm_request(context, messages, tools)
+            except Exception:  # noqa: BLE001
+                logger.exception(
+                    "AgentHook.on_llm_request error in %s", type(h).__name__)
+
+    async def on_llm_response(
+        self, context: AgentHookContext, response: Any, elapsed: float,
+    ) -> None:
+        for h in self._hooks:
+            try:
+                await h.on_llm_response(context, response, elapsed)
+            except Exception:  # noqa: BLE001
+                logger.exception(
+                    "AgentHook.on_llm_response error in %s", type(h).__name__)
 
     async def on_stream(self, context: AgentHookContext, delta: str) -> None:
         for h in self._hooks:
@@ -257,6 +297,26 @@ class CompositeHook(AgentHook):
                 await h.on_subagent_end(context, task, result)
             except Exception:  # noqa: BLE001
                 logger.exception("AgentHook.on_subagent_end error in %s", type(h).__name__)
+
+    async def on_run_end(
+        self, context: AgentHookContext, status: str, answer: str,
+    ) -> None:
+        for h in self._hooks:
+            try:
+                await h.on_run_end(context, status, answer)
+            except Exception:  # noqa: BLE001
+                logger.exception(
+                    "AgentHook.on_run_end error in %s", type(h).__name__)
+
+    async def on_run_error(
+        self, context: AgentHookContext, error: BaseException,
+    ) -> None:
+        for h in self._hooks:
+            try:
+                await h.on_run_error(context, error)
+            except Exception:  # noqa: BLE001
+                logger.exception(
+                    "AgentHook.on_run_error error in %s", type(h).__name__)
 
     def finalize_content(
         self, context: AgentHookContext, content: str | None

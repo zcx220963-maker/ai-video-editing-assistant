@@ -633,6 +633,7 @@ export default Scene;
         kinds=["cut", "cut"],
         bodies=["const Scene = () => <AbsoluteFill/>;"],
         mode="fixture",
+        owner_user_id=USER_ID,
     )
     (simple_project.dir_of(film_id) / "film.tsx").write_text(
         film_code, encoding="utf-8"

@@ -5,11 +5,19 @@
 -- materials.origin 增 'url'：按链接取料（/fetch_media、fetch_media 工具）新增的入料来源。
 -- 增 'render'：渲染终态的成片登记回素材库（归用户，不随对话删除）。
 -- 增 'art'：出图/抠图产物（代码生成的素材）——R2 由 assets 栏与 image 通道引入。
--- 这三档必须与 schema.sql 的建表期 CHECK **逐项相等**（多/少一档就是新库老库两条口径），
+-- 增 'chat'：对话输入框“＋素材”上传，只服务当前会话，不混入素材库列表。
+-- 这些档必须与 schema.sql 的建表期 CHECK **逐项相等**（多/少一档就是新库老库两条口径），
 -- 由 tests/test_migration_origin.py 常驻断言守着；本文件是唯一执行口，别再另开迁移目录。
 ALTER TABLE materials DROP CONSTRAINT IF EXISTS materials_origin_check;
 ALTER TABLE materials ADD CONSTRAINT materials_origin_check
-  CHECK (origin IN ('upload','library','bgm','url','render','art'));
+  CHECK (origin IN ('upload','library','chat','bgm','url','render','art'));
+
+-- 分片续传也必须记住这次上传的用途：complete 时沿用账本里的 origin，
+-- 否则大文件素材库上传会在拼接完成后错误落成对话素材。
+ALTER TABLE upload_sessions ADD COLUMN IF NOT EXISTS origin text NOT NULL DEFAULT 'upload';
+ALTER TABLE upload_sessions DROP CONSTRAINT IF EXISTS upload_sessions_origin_check;
+ALTER TABLE upload_sessions ADD CONSTRAINT upload_sessions_origin_check
+  CHECK (origin IN ('upload','library','chat'));
 
 -- checkpoint_entries 增 'tool_call' / 'tool_result'（R10：逐调用恢复点）。
 -- 老库的 CHECK 只允许 delta/full/summary，不放宽的话写逐调用条目会直接约束违例。

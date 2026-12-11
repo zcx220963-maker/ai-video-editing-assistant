@@ -137,7 +137,13 @@ async def exclusive_runs_alone() -> None:
     reg.register(iso)
     reg.register(ro)
     agent = make_agent(TwoCallLLM(["iso_ex", "iso_ro"]), reg)
-    answer = await agent.handle("u", "c-ex", "跑两个")
+    # This case tests execution batching, not interactive intent filtering.
+    # Drive the inner runner with the supplied registry, which is the same
+    # execution path used after intent routing has already selected the surface.
+    sess = await agent.session_manager.get_or_create("u", "c-ex")
+    answer = await agent.runner.run(
+        sess, "跑两个", registry=reg, inquiry_read_only=False,
+    )
 
     check(answer == "收工", "真 Agent 跑完整轮")
     check(len(iso.starts) == 1 and len(ro.starts) == 1, "两个工具都执行了一次")
@@ -151,7 +157,10 @@ async def exclusive_runs_alone() -> None:
     reg2.register(a)
     reg2.register(b)
     agent2 = make_agent(TwoCallLLM(["ro_a", "ro_b"]), reg2)
-    await agent2.handle("u", "c-ro", "跑两个")
+    sess2 = await agent2.session_manager.get_or_create("u", "c-ro")
+    await agent2.runner.run(
+        sess2, "跑两个", registry=reg2, inquiry_read_only=False,
+    )
     overlap = a.starts[0] < b.ends[0] and b.starts[0] < a.ends[0]
     check(overlap, "两个只读工具真并发（时间轴重叠）")
 

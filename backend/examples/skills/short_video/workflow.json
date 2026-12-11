@@ -63,6 +63,28 @@
         }
       ]
     },
+    "video_create_from_storyboard": {
+      "description": "按用户提供的完整分镜和时间轴直接生成成片",
+      "stages": [
+        {
+          "id": "create_from_storyboard",
+          "section": "video-create-from-storyboard",
+          "capabilities": ["video.create"],
+          "requires": ["user_request"],
+          "produces": ["film_id", "video", "media_url"],
+          "completion": {"capability": "video.create"}
+        },
+        {
+          "id": "verify",
+          "section": "video-verify",
+          "capabilities": ["film.inspect"],
+          "requires": ["film_id"],
+          "produces": ["verified_result"],
+          "artifact_map": {"verified_result": "verified_result"},
+          "completion": {"capability": "film.inspect"}
+        }
+      ]
+    },
     "video_edit": {
       "description": "定位已有影片，修改单镜，确认静帧后重渲",
       "stages": [

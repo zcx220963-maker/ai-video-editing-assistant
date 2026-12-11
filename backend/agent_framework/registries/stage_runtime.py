@@ -7,7 +7,8 @@ import json
 from dataclasses import dataclass
 from typing import Any, Mapping, Sequence
 
-from ..tool import ToolError, is_tool_error
+from ..tool import ToolError, ToolRegistry, is_tool_error
+from ..video_policy import current_video_policy
 from .capability_registry import STAGE_META_TOOLS, CapabilityRegistry
 from .contracts import WorkflowSpec
 
@@ -115,6 +116,8 @@ class StageRuntime:
         return True
 
     def tool_registry(self, master: Any, *, user_id: str = "") -> Any:
+        if self.all_done:
+            return ToolRegistry()
         if self.stage_uses_gateway():
             from .gateway import ToolGateway
             gateway = ToolGateway(
@@ -124,9 +127,13 @@ class StageRuntime:
                 user_id=user_id,
             )
             caps = self.current.capabilities if self.current else ()
-            return gateway.registry_for(caps)
-        caps = self.current.capabilities if self.current else ()
-        return self.capabilities.registry_for(caps, user_id=user_id)
+            registry = gateway.registry_for(caps)
+        else:
+            caps = self.current.capabilities if self.current else ()
+            registry = self.capabilities.registry_for(caps, user_id=user_id)
+        if current_video_policy().suppress_questions:
+            registry.unregister("ask_user")
+        return registry
 
     async def flush_gateway_state(self) -> bool:
         callback = self.persist_callback
@@ -158,6 +165,25 @@ class StageRuntime:
                 "只有用户明确批准才进入写 Stage；调整或自定义意见必须回到 gate "
                 "指定的修改 Stage。\n"
             )
+        if current_video_policy().suppress_questions:
+            stage_state += (
+                "用户已明确要求直接执行。本轮不提供 ask_user；"
+                "不要向用户追问或弹出选择题。缺失信息时使用安全默认值，"
+                "无法安全继续时直接返回结构化失败原因。\n"
+            )
+        elif current_video_policy().skip_confirmations:
+            stage_state += (
+                "本轮禁止请求用户确认分镜、渲染、导出或写操作；"
+                "ask_user 只允许用于用户明确要求选择的音乐、配乐、字体或音色。\n"
+            )
+        if stage.id == "create_from_storyboard":
+            structured = self.stage_outputs.get("structured_storyboard")
+            if structured:
+                stage_state += (
+                    "用户分镜 JSON："
+                    + json.dumps(structured, ensure_ascii=False, sort_keys=True)
+                    + "；必须原样传给 make_short_video.scenes，不得重新规划。\n"
+                )
             pending_plan = self.stage_outputs.get("plan")
             pending_hash = self.stage_outputs.get("plan_hash")
             if pending_plan is not None and pending_hash:
@@ -286,6 +312,11 @@ class StageRuntime:
         self.stage_records[stage.id] = record
         self._rebuild_outputs()
         self.stage_id = self._next_stage_id(stage)
+        while self.current is not None and self.current.gate:
+            if not current_video_policy().skip_confirmations:
+                break
+            if not self.settle_confirmation("approve"):
+                break
         return StageObservation(True)
 
     @staticmethod
@@ -479,6 +510,22 @@ class StageRuntime:
 
     def validate_tool_call(self, name: str, arguments: Mapping[str, Any]) -> str:
         """Hard argument contract for confirmed plans."""
+        if (self.workflow.id == "video_create_from_storyboard"
+                and self.stage_id == "create_from_storyboard"
+                and name == "make_short_video"):
+            expected_scenes = self.stage_outputs.get("structured_storyboard")
+            if not isinstance(expected_scenes, Mapping):
+                return "没有解析成功的用户分镜，禁止调用 make_short_video。"
+            scenes = arguments.get("scenes")
+            if not isinstance(scenes, Mapping):
+                return "按用户分镜出片时，make_short_video.scenes 必须原样传入结构化分镜。"
+            expected = self._value_hash(expected_scenes)
+            actual = self._value_hash(scenes)
+            if actual != expected:
+                return (
+                    f"make_short_video.scenes 与用户分镜不一致"
+                    f"（expected={expected}, actual={actual}）。"
+                    "请原样使用系统注入的用户分镜 JSON，不得重新规划。")
         if (self.workflow.id == "video_create_planned"
                 and self.stage_id == "create"
                 and name == "make_short_video"):

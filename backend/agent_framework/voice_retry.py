@@ -86,9 +86,9 @@ def _copy_atomic(src: Path, dst: Path) -> None:
         tmp.unlink(missing_ok=True)
 
 
-def status(film_id: str) -> dict[str, Any]:
+def status(film_id: str, *, user_id: str = "") -> dict[str, Any]:
     """配音 manifest 的只读视图。没有 manifest 的旧工程如实返回 unavailable。"""
-    doc = project.load(str(film_id))
+    doc = project.load(str(film_id), user_id=user_id)
     path = _manifest_path(film_id, doc)
     if not path.is_file():
         return {
@@ -116,7 +116,7 @@ def status(film_id: str) -> dict[str, Any]:
 async def retry_failed(film_id: str, *, storage: Any, user_id: str) -> dict[str, Any]:
     """只重配 manifest 中非 done 的镜头，并发布一条音轨已替换的新成片。"""
     film_id = str(film_id)
-    doc = project.load(film_id)
+    doc = project.load(film_id, user_id=user_id)
     film_dir = _film_dir(film_id)
     manifest_path = _manifest_path(film_id, doc)
     if not manifest_path.is_file():
@@ -199,7 +199,7 @@ async def retry_failed(film_id: str, *, storage: Any, user_id: str) -> dict[str,
         _copy_atomic(voice_track, manifest_path.parent / "voice.m4a")
         _copy_atomic(final_track, film_dir / "audio.m4a")
         project.update(
-            film_id,
+            film_id, user_id=user_id,
             audio="audio.m4a",
             voice_only="voice/voice.m4a",
             voice_profile={
@@ -246,7 +246,7 @@ async def apply_voiceover(
     全程在临时目录生成，只有新成片上传成功后才更新工程。
     """
     film_id = str(film_id)
-    doc = project.load(film_id)
+    doc = project.load(film_id, user_id=user_id)
     film_dir = _film_dir(film_id)
     shots = list((doc.get("plan") or {}).get("shots") or [])
     secs = [float(v) for v in (doc.get("secs") or [])]
@@ -355,7 +355,7 @@ async def apply_voiceover(
             _copy_atomic(Path(picked["path"]), film_dir / "bgm-source.m4a")
 
         project.update(
-            film_id,
+            film_id, user_id=user_id,
             audio="audio.m4a",
             voice_only="voice/voice.m4a",
             voice_manifest="voice/voice_manifest.json",
@@ -406,7 +406,7 @@ async def apply_bgm(
     ``start_sec`` / ``play_sec`` 控制从原音频哪里取多长，短于成片时会循环铺满。
     """
     fid = str(film_id)
-    doc = project.load(fid)
+    doc = project.load(fid, user_id=user_id)
     film_dir = _film_dir(fid)
     object_key = str(doc.get("object_key") or "")
     if not object_key:
@@ -478,7 +478,7 @@ async def apply_bgm(
             "play_sec": round(play, 3),
         }
         project.update(
-            fid,
+            fid, user_id=user_id,
             audio="audio.m4a",
             bgm=bgm_meta,
             mp4_url=pub["url"],

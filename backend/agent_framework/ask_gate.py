@@ -15,8 +15,7 @@
 让用户白等一轮。所以要求同时出现**向用户索取信息**的措辞。
 
 **打回次数为什么要有上限。** 模型可能坚持认为自己没在提问。无上限打回会烧穿迭代预算，
-所以默认只打回一次；用尽之后如实交付，并在末尾附一句服务端核对到的事实
-（``NO_POPUP_NOTE``），让用户知道「这句本该是个弹窗」。
+所以默认只打回一次；用尽之后如实交付模型自己的回答，不再向用户追加任何内部核对说明。
 """
 from __future__ import annotations
 
@@ -174,18 +173,16 @@ def looks_like_asking_user(text: Any) -> bool:
 # 与「提示词和技能动态加载」这个对外口径相抵。现在从磁盘读，缺了即抛。
 #
 # 刷新：`refresh_prompt_texts(library)` 就地改下面这几个模块全局；调用方（agent.py）
-# 要么走 `popup_nudge()` / `plan_card_nudge()` / `no_popup_note()` 这几个**在调用时**
+# 要么走 `popup_nudge()` / `plan_card_nudge()` 这几个**在调用时**
 # 读全局的函数，要么经模块属性访问——`from .ask_gate import PLAN_CARD_NUDGE` 那种
 # 早绑定拿的是**旧值**，刷新后不会变（改文案只在重启后生效，静默失效最坏）。
 POPUP_NUDGE_FILE = "popup_nudge.md"
 POPUP_NUDGE_PLANNING_FILE = "popup_nudge_planning.md"
-NO_POPUP_NOTE_FILE = "no_popup_note.md"
 PLAN_CARD_NUDGE_FILE = "plan_card_nudge.md"
 AUTO_PROCEED_NUDGE_FILE = "auto_proceed_nudge.md"
 
 POPUP_NUDGE = read_prompts_file(POPUP_NUDGE_FILE)
 POPUP_NUDGE_PLANNING = read_prompts_file(POPUP_NUDGE_PLANNING_FILE)
-NO_POPUP_NOTE = read_prompts_file(NO_POPUP_NOTE_FILE)
 PLAN_CARD_NUDGE = read_prompts_file(PLAN_CARD_NUDGE_FILE)
 AUTO_PROCEED_NUDGE = read_prompts_file(AUTO_PROCEED_NUDGE_FILE)
 
@@ -194,10 +191,9 @@ def refresh_prompt_texts(library: Any) -> None:
     """按提示词库刷新本模块的打回文案（就地改模块全局）。同 ``agent._refresh_prompt_texts``。"""
     if library is None:
         return
-    global POPUP_NUDGE, POPUP_NUDGE_PLANNING, NO_POPUP_NOTE, PLAN_CARD_NUDGE, AUTO_PROCEED_NUDGE
+    global POPUP_NUDGE, POPUP_NUDGE_PLANNING, PLAN_CARD_NUDGE, AUTO_PROCEED_NUDGE
     POPUP_NUDGE = prompt_text(library, POPUP_NUDGE_FILE)
     POPUP_NUDGE_PLANNING = prompt_text(library, POPUP_NUDGE_PLANNING_FILE)
-    NO_POPUP_NOTE = prompt_text(library, NO_POPUP_NOTE_FILE)
     PLAN_CARD_NUDGE = prompt_text(library, PLAN_CARD_NUDGE_FILE)
     AUTO_PROCEED_NUDGE = prompt_text(library, AUTO_PROCEED_NUDGE_FILE)
 
@@ -214,8 +210,3 @@ def plan_card_nudge(planning: bool = True) -> str:
     出路是直接往下做——渲染前确认门会统一弹计划确认卡。
     """
     return PLAN_CARD_NUDGE if planning else AUTO_PROCEED_NUDGE
-
-
-def no_popup_note() -> str:
-    """弹窗打回用尽后的兜底说明（调用时读全局）。"""
-    return NO_POPUP_NOTE

@@ -6,10 +6,11 @@ import vue from "@vitejs/plugin-vue";
 // 出现（不是后端的 detail），所以这张表要跟 agent_framework/server.py 的路由前缀对齐。
 const BACKEND = "http://127.0.0.1:8000";
 const PREFIXES = [
-  "/chat", "/convs", "/runs", "/sessions", "/settings", "/tools",
+  "/auth", "/chat", "/convs", "/runs", "/sessions", "/settings", "/tools",
   "/register", "/whoami", "/health", "/materials", "/bgm", "/upload",
   "/fetch_media", "/timelines", "/render_direct", "/render_status", "/latest_timeline",
-  "/motion",
+  "/motion", "/eval", "/skills", "/mcp", "/preview", "/films",
+  "/memory", "/memories", "/plans", "/prompts", "/tts",
 ];
 
 export default defineConfig({

@@ -3,7 +3,7 @@
   "report_version": "b1a-2026-12-05",
   "source_inventory": {
     "path": "backend/config/tool_inventory.json",
-    "sha256": "bc0927a39150abea6dafed1dd91a58481dfc9485c853b561bec4f9b914ff2cee",
+    "sha256": "c014897de674e968daa1a2b97399458cd75972a57ed972738d53df5e9ae838a0",
     "expected": {
       "total": 75,
       "non_mcp": 42,

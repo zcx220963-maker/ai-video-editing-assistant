@@ -179,12 +179,15 @@ __all__ = ["API_KEY_NAME", "CACHE_TTL_SEC", "ENV_KEY_NAME", "ENV_KEY_NAMES", "SO
 
 
 async def resolve_model_base(*, fallback_model: str,
-                             fallback_base: str) -> tuple[str, str]:
+                             fallback_base: str,
+                             user_id: str = "") -> tuple[str, str]:
     """按当前身份解析主模型名与地址:前端存了就用,否则回落构造默认。
 
     与 ``resolve_api_key`` 同一优先级:前端配置压过环境变量与构造默认。
+    ``user_id`` 供 HTTP 设置自检这类没有 Agent 上下文的调用显式指定身份；
+    正常工具调用留空，继续从当前执行身份读取。
     """
-    user = current_user_id()
+    user = user_id or current_user_id()
     if _storage is None or not user:
         return fallback_model, fallback_base
     try:

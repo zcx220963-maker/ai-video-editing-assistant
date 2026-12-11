@@ -10,6 +10,7 @@ from typing import Any
 from agent_framework.agent import AgentConfig, AgentOnceRun
 from agent_framework.checkpoint import CheckpointManager
 from agent_framework.context import ContextBuilder
+from agent_framework.cost import cost_yuan
 from agent_framework.hooks import AgentHook, AgentHookContext, CompositeHook
 from agent_framework.llm import LLMResponse
 from agent_framework.session import Session
@@ -148,6 +149,19 @@ class CountingLLM:
             tool_names=tool_names,
         )
         response = await self._llm.complete(messages, tools, **kwargs)
+        usage = getattr(response, "usage", None)
+        if isinstance(usage, dict) and usage:
+            self._trace.add(
+                "llm_usage",
+                usage=usage,
+                cost_yuan=cost_yuan(
+                    usage,
+                    model=str(
+                        usage.get("model")
+                        or getattr(self._llm, "model", "")
+                        or ""),
+                ),
+            )
         self._trace.add(
             "llm_response",
             call_index=self.calls,

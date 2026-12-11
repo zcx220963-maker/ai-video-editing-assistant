@@ -17,11 +17,16 @@ from pathlib import Path
 
 sys.stdout.reconfigure(encoding="utf-8")
 
-from agent_framework.video_editing import (ALL_NODE_CLASSES, load_storyline_config,
+from agent_framework.video_editing import (load_storyline_config,
                                            storyline_available_nodes)
 from agent_framework.storage import build_storage, new_id
 from agent_framework.storage.media import kind_of, mime_of
 from open_storyline import mediaops
+from open_storyline.nodes.core_nodes import REAL_NODE_CLASSES
+from open_storyline.nodes.simple_nodes import (
+    PlanShortFilmNode, RenderShortFilmNode, WriteShortShotsNode,
+)
+from open_storyline.nodes.web_nodes import RenderWebNode
 from open_storyline.server import SESSION_HEADER, StorylineServer, make_server
 from open_storyline.settings import Settings
 
@@ -96,12 +101,23 @@ async def main() -> None:
 
     tools = await srv.mcp.list_tools()
     by_name = {t.name: t for t in tools}
-    # 2026-10-25 图形科普链整条删除（`plan_motion` / `render_motion_code` /
-    # `patch_motion_code`）。离线夹具 `ALL_NODE_CLASSES` 里还留着那三个 mock 节点
-    # （它是编排层的离线图，不跟真服务同步删），所以「真实节点」要先把它们摘掉，
-    # 再断言真服务里**确实没有**——否则删没删干净没人管，测试只会报一个 KeyError。
+    descriptions = "\n".join(str(t.description or "") for t in tools)
+    for stale in ("plan_motion", "render_motion_code", "patch_motion_code"):
+        check(stale not in descriptions,
+              f"模型可见工具描述不再引用退役节点：{stale}")
+    check("make_short_video" in str(by_name["plan_short_film"].description),
+          "plan_short_film 指向当前出片入口 make_short_video")
+    check("render_web" in str(by_name["render_status"].description)
+          and "render_short_film" in str(by_name["render_status"].description),
+          "render_status 描述列出当前真实渲染入口")
+    # The old video_editing mock graph still contains retired/black-box nodes.
+    # Compare the live server against the current production class set instead.
+    real_classes = [
+        *REAL_NODE_CLASSES, RenderWebNode,
+        PlanShortFilmNode, WriteShortShotsNode, RenderShortFilmNode,
+    ]
     retired = {"plan_motion", "render_motion_code", "patch_motion_code"}
-    mock_names = [n.name for n in ALL_NODE_CLASSES if n.name not in retired]
+    mock_names = [n.name for n in real_classes]
     check(all(n in by_name for n in mock_names),
           f"{len(mock_names)} 个真实节点全部注册为 MCP 工具（与 mock 同名同 DAG）")
     check(not (retired & set(by_name)),

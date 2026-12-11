@@ -74,25 +74,32 @@ from .consumer import CHAT_TOPIC, SessionConsumer, session_key
 from .worker import AgentWorker
 from .heartbeat import Heartbeat
 from .ingest import IngestRejected, ingest_bytes
+from .evaluation import EvaluationJobError, EvaluationJobManager
+from .run_observation import RunObservationStore
 from .memory import CATEGORIES, MemoryContextSource, MemoryStore
 from .memory_compact import MemoryCompactor
 from .prompts import (DEFAULT_PROMPTS_DIR, PHASES, load_manifest, placeholders_in,
                       validate_manifest)
 from .identity import storyline_session_id
+from .intent_router import strip_frontend_control_prefix
 from .orchestration import _safe
 from . import judge as judge_mod
 from .hooks import quota_status
-from .tools.web import (KEYED_SEARCH_PROVIDERS, auto_provider, keyed_provider,
+from .tools.web import (DEEPSEEK_AUTO_LABEL, KEYED_SEARCH_PROVIDERS,
+                        auto_provider, deepseek_auto_key, keyed_provider,
                         provider_refusal)
 
 from .llm_openai import (DEFAULT_BASE_URL, DEFAULT_MODEL, DEFAULT_THINKING,
                          get_default_llm)
-from .media_fetch import FetchPolicy, FetchRejected, fetch_media
+from .media_fetch import FetchPolicy, FetchRejected, fetch_media, normalize_url
 from . import motion_prefs
 from .mcp_manager import McpManagerError
 from .mq import MessageQueue
 from .tools.mcp import MCPServerConfig
 from .storage import IntegrityConflict, Storage, ref_key
+
+_STOP_MESSAGE = re.compile(r"^(?:停止|停下|取消|暂停)[。！!]?$", re.I)
+logger = logging.getLogger(__name__)
 from .tool import is_tool_error
 from .checkpoint import (STATUS_AWAITING_APPROVAL, STATUS_RUNNING,
                          CheckpointManager)
@@ -153,6 +160,10 @@ class ChatRequest(BaseModel):
     # 节点，不写进对话历史，模型也看不到它是怎么来的。紧一轮有效：下次不带就回到
     # 默认的「先预览、再确认」。
     go_straight: bool = False
+
+
+class EvalRunRequest(BaseModel):
+    suite: str = "all"
 
 
 class RunForkRequest(BaseModel):
@@ -885,6 +896,8 @@ def create_app(
     quota_window: int = 86400,             # 同上，窗口秒数
     entry_mode: str = "auto",              # 消息默认入口（auto 直接执行 / plan 先出计划卡）
     graph_memory: Any | None = None,        # Memory v2：HTTP 快线与观测接口共用
+    eval_job_manager: Any | None = None,    # 项目评测任务管理器（测试可注入）
+    run_observations: Any | None = None,    # 生产 run 的旁路 Trace 存储
 ) -> FastAPI:
     consumer = SessionConsumer(agent, mq, topic=topic, default_entry=entry_mode)
     # 每实例唯一消费组（R2）：固定组在多副本下会让同一帧只到一个实例，
@@ -902,6 +915,11 @@ def create_app(
         else None
     )
     auth = Authenticator(storage)
+    eval_jobs = (
+        eval_job_manager
+        or EvaluationJobManager.from_env(Path(__file__).resolve().parent.parent)
+    )
+    observed_runs = run_observations or RunObservationStore()
 
     async def _reap_uploads() -> None:
         """回收「再没人接着传」的分片：桶里那些字节只有这里会清。
@@ -1046,51 +1064,68 @@ def create_app(
     async def health() -> dict[str, str]:
         return {"status": "ok"}
 
-    @app.get("/media/memory/{bucket}/{key:path}")
-    async def memory_media(bucket: str, key: str, request: Request) -> Response:
-        """Serve in-memory dev objects over HTTP so browser media cards can play.
+    @app.get("/eval/status")
+    async def eval_status(
+        user_id: str = Depends(auth.http_user_id),
+    ) -> dict[str, Any]:
+        return eval_jobs.status()
 
-        Production MinIO uses presigned URLs. This route exists only for the
-        explicitly non-persistent memory backend and never exposes PG/MinIO data.
-        """
-        if storage.backend != "memory" or bucket != storage.objects.bucket:
-            raise HTTPException(404, "对象不存在")
-        info = await storage.objects.head(key)
-        if info is None:
-            raise HTTPException(404, "对象不存在")
-        total = max(0, int(info.bytes))
-        start, end = 0, max(0, total - 1)
-        status = 200
-        headers = {
-            "Accept-Ranges": "bytes",
-            "Cache-Control": "no-store",
-        }
-        raw_range = request.headers.get("range", "").strip()
-        match = re.fullmatch(r"bytes=(\d*)-(\d*)", raw_range)
-        if match:
-            left, right = match.groups()
-            if left:
-                start = int(left)
-                end = int(right) if right else total - 1
-            elif right:
-                length = int(right)
-                start = max(0, total - length)
-            if start >= total or start > end:
-                return Response(
-                    status_code=416,
-                    headers={"Content-Range": f"bytes */{total}"},
-                )
-            end = min(end, total - 1)
-            status = 206
-            headers["Content-Range"] = f"bytes {start}-{end}/{total}"
-        body = b"".join([
-            chunk async for chunk in storage.objects.get_stream(
-                key, start=start, end=None if status == 200 else end)
-        ])
-        headers["Content-Length"] = str(len(body))
-        media_type = info.content_type or mimetypes.guess_type(key)[0] or "application/octet-stream"
-        return Response(content=body, status_code=status,
-                        media_type=media_type, headers=headers)
+    @app.get("/eval/dashboard/status")
+    async def eval_dashboard_status(
+        request: Request,
+        user_id: str = Depends(auth.http_user_id),
+    ) -> dict[str, Any]:
+        from .eval_dashboard import probe_eval_dashboard
+
+        payload = probe_eval_dashboard()
+        startup_error = str(
+            getattr(request.app.state, "eval_dashboard_error", "") or "")
+        if startup_error:
+            payload["error"] = startup_error
+        return payload
+
+    @app.post("/eval/run")
+    async def eval_run(
+        req: EvalRunRequest,
+        user_id: str = Depends(auth.http_user_id),
+    ) -> dict[str, Any]:
+        try:
+            return await eval_jobs.start(req.suite)
+        except EvaluationJobError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    @app.get("/eval/trace")
+    async def eval_trace(
+        user_id: str = Depends(auth.http_user_id),
+    ) -> HTMLResponse:
+        try:
+            payload = eval_jobs.latest_trace_html()
+        except EvaluationJobError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        return HTMLResponse(
+            payload,
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.get("/eval/live/runs")
+    async def eval_live_runs(
+        limit: int = 100,
+        user_id: str = Depends(auth.http_user_id),
+    ) -> dict[str, Any]:
+        runs = observed_runs.list_runs(user_id, limit=limit)
+        return {"runs": runs, "total": len(runs)}
+
+    @app.get("/eval/live/runs/{run_id}")
+    async def eval_live_run(
+        run_id: str,
+        after_seq: int = 0,
+        user_id: str = Depends(auth.http_user_id),
+    ) -> dict[str, Any]:
+        payload = observed_runs.get_run(
+            user_id, run_id, after_seq=max(0, after_seq))
+        if payload is None:
+            raise HTTPException(404, "run trace not found")
+        return payload
 
     @app.get("/tools")
     async def list_tools(user_id: str = Depends(auth.http_user_id)) -> dict[str, Any]:
@@ -1659,15 +1694,46 @@ def create_app(
         # 不能等消费者取到帧才炸——那时前端只看到一个永远不结束的 run。
         await storage.conversations.claim(user_id, req.conversation_id)
         run_id = uuid.uuid4().hex[:12]
+        sid = session_key(user_id, req.conversation_id)
+        message = strip_frontend_control_prefix(req.message)
+        if _STOP_MESSAGE.match(message):
+            cp_mgr = agent.runner.checkpoint
+            cp = await cp_mgr.pending_for_session(sid) if cp_mgr else None
+            if cp is not None:
+                cancel_mod.request(cp.run_id)
+                await mq.publish(OUTBOUND_TOPIC, sid, {
+                    "type": "cancelled", "session_id": sid,
+                    "run_id": cp.run_id, "status": "stopping",
+                })
+                return ChatQueuedResponse(run_id=cp.run_id, status="stopping")
+            ap = (await cp_mgr.awaiting_approval_for_session(sid)
+                  if cp_mgr else None)
+            if ap is not None:
+                await cp_mgr.cancel(
+                    ap, iteration=ap.iteration, messages=ap.messages)
+                await mq.publish(OUTBOUND_TOPIC, sid, {
+                    "type": "cancelled", "session_id": sid,
+                    "run_id": ap.run_id, "status": "cancelled",
+                })
+                await mq.publish(OUTBOUND_TOPIC, sid, {
+                    "type": "answer", "session_id": sid, "run_id": ap.run_id,
+                    "answer": "已取消等待确认，可以发送新消息。",
+                })
+                return ChatQueuedResponse(run_id=ap.run_id, status="cancelled")
+            await mq.publish(OUTBOUND_TOPIC, sid, {
+                "type": "answer", "session_id": sid, "run_id": run_id,
+                "answer": "当前没有运行中的任务。",
+            })
+            return ChatQueuedResponse(run_id=run_id, status="idle")
         if req.resume:
             run_id = await _resumed_run_id(user_id, req.conversation_id) or run_id
         await mq.publish(
             topic,
-            session_key(user_id, req.conversation_id),
+            sid,
             {
                 "user_id": user_id,
                 "conversation_id": req.conversation_id,
-                "message": req.message,
+                "message": message,
                 "run_id": run_id,
                 "attachments": req.attachments,
                 "resume": req.resume,
@@ -1684,6 +1750,7 @@ def create_app(
                         user_id: str = Depends(auth.http_user_id)) -> ChatSyncResponse:
         await storage.conversations.claim(user_id, req.conversation_id)
         run_id = uuid.uuid4().hex[:12]
+        message = strip_frontend_control_prefix(req.message)
         if req.resume:
             run_id = await _resumed_run_id(user_id, req.conversation_id) or run_id
         if req.style_explicit:
@@ -1693,7 +1760,7 @@ def create_app(
             set_style_override(session_key(user_id, req.conversation_id),
                                req.style_skill)
         answer = await agent.handle(
-            user_id, req.conversation_id, req.message, run_id=run_id,
+            user_id, req.conversation_id, message, run_id=run_id,
             attachments=req.attachments, resume=req.resume,
             style_skill=req.style_skill,
             go_straight=req.go_straight,
@@ -1720,11 +1787,19 @@ def create_app(
         return {"sessions": mine}
 
     @app.get("/convs")
-    async def convs(user_id: str = Depends(auth.http_user_id)) -> dict[str, Any]:
+    async def convs(limit: int = 50, offset: int = 0,
+                    user_id: str = Depends(auth.http_user_id)) -> dict[str, Any]:
         """本人的会话列表（服务端是唯一真相，换浏览器只凭 token 就能找回）。"""
-        rows = await storage.conversations.list_for(user_id)
+        page_size = max(1, min(int(limit), 100))
+        page_offset = max(0, int(offset))
+        rows = await storage.conversations.list_for(
+            user_id, limit=page_size + 1, offset=page_offset)
+        has_more = len(rows) > page_size
+        rows = rows[:page_size]
         return {"conversations": [{"conversation_id": r["id"], "title": r["title"],
-                                   "updated_at": r["updated_at"]} for r in rows]}
+                                   "updated_at": r["updated_at"]} for r in rows],
+                "has_more": has_more,
+                "next_offset": page_offset + len(rows) if has_more else None}
 
     @app.get("/convs/{conversation_id}/messages")
     async def conv_messages(conversation_id: str,
@@ -2145,14 +2220,28 @@ def create_app(
 
     @app.delete("/convs/{conversation_id}")
     async def conv_drop(conversation_id: str,
-                        user_id: str = Depends(auth.http_user_id)) -> dict[str, str]:
+                        user_id: str = Depends(auth.http_user_id)) -> dict[str, Any]:
         await storage.conversations.claim(user_id, conversation_id)
+        sid = session_key(user_id, conversation_id)
+        cp_mgr = agent.runner.checkpoint
+        if cp_mgr is not None:
+            active = await cp_mgr.pending_for_session(sid)
+            waiting = await cp_mgr.awaiting_approval_for_session(sid)
+            if active is not None or waiting is not None:
+                raise HTTPException(409, "任务仍在运行或等待确认，请先停止任务再删除会话")
+        from . import session_gc
+        purge = await session_gc.purge_conversation(
+            storage, user_id, conversation_id)
+        if purge.get("skipped"):
+            raise HTTPException(409, str(purge["skipped"]))
         await storage.db.delete("messages", where={"conv_id": conversation_id})
         await storage.conversations.drop(user_id, conversation_id)
-        return {"status": "ok"}
+        agent.session_manager.drop(sid)
+        return {"status": "ok", "purge": purge}
 
     @app.post("/upload")
     async def upload(request: Request, conversation_id: str, filename: str,
+                     origin: str = "upload",
                      user_id: str = Depends(auth.http_user_id)) -> dict[str, Any]:
         """素材上传：字节直写对象存储 + materials 登记，回 material_id 与可播放 URL。
 
@@ -2162,10 +2251,11 @@ def create_app(
         归属人由 token 反查，客户端再怎么写都改不掉。
         """
         try:
+            origin = uploads.normalize_origin(origin)
             return await ingest_bytes(
                 storage, request.stream(), filename=filename,
                 user_id=user_id, conversation_id=conversation_id,
-                origin="upload", max_bytes=max_upload_mb * 1024 * 1024)
+                origin=origin, max_bytes=max_upload_mb * 1024 * 1024)
         except IngestRejected as e:
             raise HTTPException(e.status, e.message) from e
 
@@ -2174,6 +2264,7 @@ def create_app(
     @app.post("/upload/init")
     async def upload_init(conversation_id: str, filename: str, size: int,
                           part_size: int | None = None, sha256: str = "",
+                          origin: str = "upload",
                           user_id: str = Depends(auth.http_user_id)) -> dict[str, Any]:
         """定下切法并回 upload_id（含权威 part_size/part_count）。
 
@@ -2184,6 +2275,7 @@ def create_app(
             return await uploads.init_upload(
                 storage, user_id=user_id, conversation_id=conversation_id,
                 filename=filename, size=size, part_size=part_size, sha256=sha256,
+                origin=origin,
                 max_bytes=max_upload_mb * 1024 * 1024)
         except IngestRejected as e:
             raise HTTPException(e.status, e.message) from e
@@ -2263,6 +2355,7 @@ def create_app(
         """
         rows = await storage.materials.list_visible(
             user_id, conversation_id or None, kinds=("video", "image"))
+        rows = [r for r in rows if (r.get("origin") or "upload") != "chat"]
         items = []
         for r in rows:
             try:
@@ -2305,6 +2398,7 @@ def create_app(
         返回，前端据此标「曲库导入 / 本地上传」。
         """
         rows = await storage.materials.list_visible(user_id, None, kinds=("audio",))
+        rows = [r for r in rows if (r.get("origin") or "upload") != "chat"]
         if q:
             ql = q.lower()
             rows = [r for r in rows if ql in (r["filename"] or "").lower()]
@@ -2486,11 +2580,19 @@ def create_app(
         落库走 `media_fetch.fetch_media`，与 Agent 的 fetch_media 工具是同一份实现，
         所以爬来的素材和上传的素材在 materials 里只差一个 origin 标记。
         """
+        normalized_url = normalize_url(req.url)
+        parsed_url = urllib.parse.urlsplit(normalized_url)
+        source_host = parsed_url.hostname or "(unparsed)"
+        source_path = parsed_url.path[:240]
+        logger.info("fetch_media start host=%s path=%s", source_host, source_path)
         try:
             return await fetch_media(
                 storage, req.url, user_id=user_id,
                 conversation_id=req.conversation_id, policy=fetch_policy)
         except FetchRejected as e:
+            logger.warning(
+                "fetch_media rejected status=%s host=%s path=%s error=%s",
+                e.status, source_host, source_path, e.message)
             raise HTTPException(e.status, e.message) from e
 
     def _runtime_llm() -> Any:
@@ -3054,7 +3156,21 @@ def create_app(
         name = (name or "").strip().lower()
         query = (req.query or "").strip() or "人工智能 最新进展"
         if not (name or key or base):
-            runner, label = (lambda q, n: auto_provider(q, n)), "免 key 回落链"
+            # 与 SearchTool 同一判据：主模型走 DeepSeek 时，工具默认沿用模型密钥
+            # 调官方 Search，而不是免 Key 链。设置页自检也必须走同一条，否则用户
+            # 会看到“自检通过”但真实检索因 401/402 失败。
+            ds_key = await deepseek_auto_key(user_id=user_id)
+            if ds_key:
+                runner, err = keyed_provider("deepseek", ds_key, "")
+                if err:
+                    return {
+                        "ok": False, "provider": "deepseek", "source": source,
+                        "results": 0, "message": err.removeprefix("Error: "),
+                    }
+                name = "deepseek"
+                label = DEEPSEEK_AUTO_LABEL
+            else:
+                runner, label = (lambda q, n: auto_provider(q, n)), "免 key 回落链"
         elif not name:
             return {"ok": False, "provider": "", "source": source, "results": 0,
                     "message": "填了密钥或实例地址但没选后端，无法判断该把 key 交给谁"}
@@ -3102,7 +3218,9 @@ def create_app(
         from . import voice_retry
 
         try:
-            return voice_retry.status(film_id)
+            return voice_retry.status(film_id, user_id=user_id)
+        except PermissionError as exc:
+            raise HTTPException(404, "影片不存在或不属于当前用户") from exc
         except FileNotFoundError as exc:
             raise HTTPException(404, str(exc))
         except ValueError as exc:
@@ -3119,6 +3237,8 @@ def create_app(
         try:
             return await voice_retry.retry_failed(
                 film_id, storage=storage, user_id=user_id)
+        except PermissionError as exc:
+            raise HTTPException(404, "影片不存在或不属于当前用户") from exc
         except FileNotFoundError as exc:
             raise HTTPException(404, str(exc))
         except ValueError as exc:

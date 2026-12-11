@@ -771,6 +771,14 @@ async def main() -> int:
               "MCP capability generation is idempotent")
         check(first == committed,
               "committed MCP capability catalog matches generator")
+        catalog = json.loads(first)
+        generic = [
+            row.get("id") for row in catalog.get("capabilities", [])
+            if str(row.get("description") or "").startswith(
+                "Storyline MCP capability:")
+        ]
+        check(not generic,
+              f"MCP capabilities use task-specific descriptions（generic={generic}）")
         static = build_static_mcp_coverage()
         check(static["selected_count"] == 33
               and all(row["read_only"] is False

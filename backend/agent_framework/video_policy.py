@@ -17,10 +17,37 @@ _DIRECT_PATTERNS = (
     r"全自动",
     r"直接出片",
     r"直接生成",
+    r"直接执行",
+    r"马上执行",
+    r"现在执行",
+    r"立即执行",
+    r"按这个执行",
+    r"照这个执行",
+    r"按这个做",
+    r"就按这个",
+    r"开始执行",
+    r"开始制作",
     r"不用给我看.{0,8}分镜",
     r"不要给我看.{0,8}分镜",
     r"跳过.{0,8}分镜",
     r"无需.{0,8}分镜",
+)
+_NO_QUESTION_PATTERNS = (
+    r"(?:不要|不用|别|无需).{0,6}(?:问|询问|确认|弹窗|选项)",
+    r"(?:我|用户).{0,4}(?:已经?|都)(?:确认|决定|说过了)",
+    r"(?:你|系统).{0,8}(?:自己决定|自己判断|自行决定|按最佳|按你的判断)",
+)
+_CHOICE_REQUEST_PATTERNS = (
+    r"(?:让我|由我|给我|我要|我想).{0,8}(?:选|挑|选择).{0,10}"
+    r"(?:音乐|配乐|字体|音色|旁白|声音)",
+    r"(?:音乐|配乐|字体|音色|旁白|声音).{0,10}"
+    r"(?:让我|由我|给我).{0,8}(?:选|挑|选择)",
+    r"(?:提供|列出|给几个).{0,8}(?:音乐|配乐|字体|音色|旁白|声音).{0,8}(?:选项|选择)",
+)
+_STORYBOARD_VIEW_PATTERNS = (
+    r"(?:先|只).{0,6}(?:给我)?看.{0,6}分镜",
+    r"(?:先|只).{0,6}出.{0,6}分镜",
+    r"不要.{0,6}(?:直接|马上).{0,6}(?:出片|生成|渲染)",
 )
 _CREATE_PATTERNS = (
     r"(?:做|制作|生成|出)(?:一|1)?(?:条|个)?[^\n。；]{0,40}(?:片子|短片|视频)",
@@ -107,6 +134,10 @@ class VideoPolicy:
     user_facts_provided: bool = False
     existing_voice: bool = False
     reference_material: bool = False
+    suppress_questions: bool = False
+    allow_choice_questions: bool = False
+    skip_confirmations: bool = False
+    wants_storyboard: bool = False
 
     @property
     def research_allowed(self) -> bool:
@@ -123,18 +154,26 @@ def derive_video_policy(
     attachments: Sequence[str] = (),
 ) -> VideoPolicy:
     text = str(message or "")
-    direct = bool(go_straight or _matches(_DIRECT_PATTERNS, text))
+    explicit_direct = bool(go_straight or _matches(_DIRECT_PATTERNS, text))
     duration = _duration(text)
     aspect = _aspect(text)
     editing_request = bool(attachments and _matches(_EDIT_PATTERNS, text))
     reference_material = bool(attachments and _matches(_REFERENCE_MATERIAL_PATTERNS, text))
     existing_voice = _matches(_EXISTING_VOICE_PATTERNS, text)
+    create_request = _matches(_CREATE_PATTERNS, text)
     is_video = bool(existing_voice or (
-        _matches(_CREATE_PATTERNS, text)
-        and (duration is not None or direct)
-        and not editing_request
-        and not reference_material
+        create_request and not editing_request and not reference_material
     ))
+    video_task = bool(
+        is_video or editing_request or reference_material
+        or (attachments and existing_voice)
+    )
+    allow_choice_questions = _matches(_CHOICE_REQUEST_PATTERNS, text)
+    wants_storyboard = _matches(_STORYBOARD_VIEW_PATTERNS, text)
+    force_no_questions = _matches(_NO_QUESTION_PATTERNS, text)
+    suppress_questions = bool(
+        force_no_questions or (video_task and not allow_choice_questions)
+    )
     user_facts = bool(
         _matches(_SOURCE_PATTERNS, text)
         and re.search(r"\d+(?:\.\d+)?\s*(?:ms|毫秒|秒|%|年)", text, re.I)
@@ -147,8 +186,10 @@ def derive_video_policy(
     bgm_none = bool(is_video and _matches(_NO_BGM_PATTERNS, text))
     return VideoPolicy(
         is_video=is_video,
-        direct_output=direct,
-        hide_storyboard=direct,
+        direct_output=bool(
+            explicit_direct or (video_task and not wants_storyboard)),
+        hide_storyboard=bool(
+            explicit_direct or (video_task and not wants_storyboard)),
         research_policy="none" if research_none else "normal",
         bgm_policy="none" if bgm_none else (
             "attachment" if attachments else "unspecified"),
@@ -157,6 +198,10 @@ def derive_video_policy(
         user_facts_provided=user_facts,
         existing_voice=existing_voice,
         reference_material=reference_material,
+        suppress_questions=suppress_questions,
+        allow_choice_questions=allow_choice_questions,
+        skip_confirmations=bool(explicit_direct or video_task),
+        wants_storyboard=wants_storyboard,
     )
 
 

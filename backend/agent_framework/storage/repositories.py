@@ -161,9 +161,13 @@ class ConversationsRepo(_Repo):
             return None
         return got["user_id"] == user_id
 
-    async def list_for(self, user_id: str, limit: int = 50) -> list[dict[str, Any]]:
-        return await self.db.select(self.table, where={"user_id": user_id},
-                                    order_by=["-updated_at"], limit=limit)
+    async def list_for(self, user_id: str, limit: int = 50,
+                       offset: int = 0) -> list[dict[str, Any]]:
+        offset = max(0, int(offset))
+        rows = await self.db.select(
+            self.table, where={"user_id": user_id},
+            order_by=["-updated_at"], limit=max(1, int(limit)) + offset)
+        return rows[offset:]
 
     async def touch(self, user_id: str, conv_id: str) -> None:
         await self.db.update(self.table, {"updated_at": _now()},
@@ -423,14 +427,15 @@ class UploadSessionsRepo(_Repo):
 
     async def open(self, owner_user_id: str, conv_id: str, filename: str,
                    total_bytes: int, part_size: int, part_count: int,
-                   sha256: str = "") -> dict[str, Any]:
+                   sha256: str = "", origin: str = "upload") -> dict[str, Any]:
         return await self.db.insert(self.table, {
             "id": new_id("up", 8), "owner_user_id": owner_user_id, "conv_id": conv_id,
             "filename": filename, "total_bytes": total_bytes, "part_size": part_size,
-            "part_count": part_count, "sha256": sha256})
+            "part_count": part_count, "sha256": sha256, "origin": origin})
 
     async def find_live(self, owner_user_id: str, conv_id: str, filename: str,
-                        total_bytes: int, part_size: int, sha256: str) -> dict[str, Any] | None:
+                        total_bytes: int, part_size: int, sha256: str,
+                        origin: str = "upload") -> dict[str, Any] | None:
         """同一人、同一会话、同名同切法同指纹且还在传 → 复用这条，别另起一份账。
 
         刷新页面与断网重连都会重发一次 init，不复用就得把已传的分片丢在桶里等扫。
@@ -438,7 +443,8 @@ class UploadSessionsRepo(_Repo):
         rows = await self.db.select(self.table, where={
             "owner_user_id": owner_user_id, "conv_id": conv_id, "filename": filename,
             "total_bytes": total_bytes, "part_size": part_size, "sha256": sha256,
-            "status": "uploading"}, order_by=["-created_at"], limit=1)
+            "origin": origin, "status": "uploading"},
+            order_by=["-created_at"], limit=1)
         return rows[0] if rows else None
 
     async def get(self, upload_id: str) -> dict[str, Any] | None:

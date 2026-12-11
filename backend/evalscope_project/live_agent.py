@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -274,8 +275,10 @@ async def run_live_agent(
         "eval-user", f"eval-{case_id}")
     if history:
         session.messages = _history_messages(history)
-    safe_llm_calls = max(1, min(int(max_llm_calls), 4))
-    safe_tool_calls = max(0, min(int(max_tool_calls), 4))
+    hard_llm_cap = max(1, int(os.getenv("EVAL_HARD_MAX_LLM_CALLS", "12")))
+    hard_tool_cap = max(0, int(os.getenv("EVAL_HARD_MAX_TOOL_CALLS", "20")))
+    safe_llm_calls = max(1, min(int(max_llm_calls), hard_llm_cap))
+    safe_tool_calls = max(0, min(int(max_tool_calls), hard_tool_cap))
     counted = CountingLLM(
         llm,
         trace,

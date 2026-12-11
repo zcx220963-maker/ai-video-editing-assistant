@@ -114,7 +114,7 @@ def main() -> None:
     check(isinstance(meta, dict), "坏 YAML 回退成 dict（不抛）")
 
     # ---- requires：未知前缀 fail-closed（R13）----
-    ok, why = default_requirement_checker("CLI: sh")
+    ok, why = default_requirement_checker("CLI: python")
     check(ok is True, "已知 CLI 前缀按真实探测")
     ok, why = default_requirement_checker("ENV: WB_NO_SUCH_ENV_XYZ")
     check(ok is False, "缺环境变量 → 不可用")

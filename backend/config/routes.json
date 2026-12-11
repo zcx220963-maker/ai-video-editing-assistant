@@ -16,6 +16,14 @@
       "fallback": "resolve_from_context",
       "policy": {"max_retries": 2}
     },
+    "video_create_from_storyboard": {
+      "intent": "video_create_from_storyboard",
+      "workflow": "short_video_skill:video_create_from_storyboard",
+      "version": 1,
+      "read_only": false,
+      "fallback": "resolve_from_context",
+      "policy": {"max_retries": 1}
+    },
     "video_edit": {
       "intent": "video_edit",
       "workflow": "short_video_skill:video_edit",

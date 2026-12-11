@@ -330,7 +330,14 @@ async def run_routing_case(
             "video_create_direct"
             if policy.hide_storyboard else "video_create_planned")
         skills = ("short_video_skill",)
-        tool_surface = tuple(sorted(INTENT_TOOLS["video_create"]))
+        allowed = set(INTENT_TOOLS["video_create"])
+        if policy.suppress_questions:
+            allowed.discard("ask_user")
+        if policy.hide_storyboard:
+            allowed.discard("plan_short_film")
+        if not policy.research_allowed:
+            allowed.difference_update({"web_search", "fetch_url"})
+        tool_surface = tuple(sorted(allowed))
         answer = "已进入视频创作路由。"
     else:
         route = decision.route

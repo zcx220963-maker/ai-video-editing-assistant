@@ -88,7 +88,9 @@ async def main() -> int:
             config=AgentConfig(max_iterations=2), checkpoint=mgr, storage=storage,
         )
         sess = Session(user_id="u", conversation_id="c_cont")
-        out1 = await runner.run(sess, "做点事", run_id="run-cont")
+        out1 = await runner.run(
+            sess, "做点事", run_id="run-cont", inquiry_read_only=False,
+        )
         print(f"    第一次收尾：{out1[:60]!r}")
         cp = await mgr.load("run-cont")
         it = getattr(cp, "iteration", 0)

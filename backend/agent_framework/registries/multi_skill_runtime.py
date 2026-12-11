@@ -7,6 +7,7 @@ import json
 import math
 from typing import Any, Mapping, Sequence
 
+from ..tool import ToolRegistry
 from .capability_registry import CapabilityRegistry
 from .contracts import SkillRouteStep, WorkflowSpec
 from .stage_runtime import StageObservation, StageRuntime
@@ -430,7 +431,9 @@ class MultiSkillRuntime:
             self._complete_skill()
 
     def tool_registry(self, master: Any, *, user_id: str = "") -> Any:
-        if self._blocked_missing or self._blocked_outputs or self._active is None:
+        if self._active is None:
+            return ToolRegistry()
+        if self._blocked_missing or self._blocked_outputs:
             return self.capabilities.registry_for((), user_id=user_id)
         return self._active.tool_registry(master, user_id=user_id)
 

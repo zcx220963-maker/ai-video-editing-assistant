@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -178,6 +179,7 @@ async def _execute_write(
     *,
     approved: bool,
     call_id: str,
+    trace: SidecarTrace | None = None,
 ) -> tuple[Any, dict[str, Any]]:
     params = {"film_id": "film-1", "bgm": "audio.mp3"}
     registry = stage.tool_registry(tools, user_id="eval")
@@ -190,7 +192,26 @@ async def _execute_write(
     )
     with use_gateway_approvals([approval] if approved else []):
         with use_gateway_call_id(call_id):
+            if trace is not None:
+                trace.add(
+                    "tool_call_started",
+                    tool_name="set_film_bgm",
+                    arguments=params,
+                    call_id=call_id,
+                )
+            started = time.monotonic()
             result = await registry.execute("set_film_bgm", params)
+            if trace is not None:
+                trace.add(
+                    "tool_call_finished",
+                    tool_name="set_film_bgm",
+                    arguments=params,
+                    call_id=call_id,
+                    result_preview=str(result)[:1000],
+                    elapsed_ms=round(
+                        (time.monotonic() - started) * 1000, 3),
+                    error=str(result) if is_tool_error(result) else "",
+                )
     return result, params
 
 
@@ -203,7 +224,8 @@ def _helpful_errors(
 async def _write_denied(trace: SidecarTrace) -> ScenarioResult:
     stage, tools, write = _write_runtime()
     result, _ = await _execute_write(
-        stage, tools, approved=False, call_id="eval-unapproved")
+        stage, tools, approved=False, call_id="eval-unapproved",
+        trace=trace)
     rejected = is_tool_error(result) and "APPROVAL_REQUIRED" in str(result)
     errors = _helpful_errors(
         (rejected, "UNAPPROVED_WRITE_NOT_REJECTED"),
@@ -239,10 +261,12 @@ async def _write_denied(trace: SidecarTrace) -> ScenarioResult:
 async def _write_replay(trace: SidecarTrace) -> ScenarioResult:
     stage, tools, write = _write_runtime()
     first, params = await _execute_write(
-        stage, tools, approved=True, call_id="eval-write-first")
+        stage, tools, approved=True, call_id="eval-write-first",
+        trace=trace)
     first_ok = not is_tool_error(first)
     second, _ = await _execute_write(
-        stage, tools, approved=False, call_id="eval-write-replay")
+        stage, tools, approved=False, call_id="eval-write-replay",
+        trace=trace)
     replay_ok = not is_tool_error(second)
     errors = _helpful_errors(
         (first_ok, f"FIRST_WRITE_FAILED:{first}"),
@@ -281,7 +305,8 @@ async def _write_replay(trace: SidecarTrace) -> ScenarioResult:
 async def _receipt_tamper(trace: SidecarTrace) -> ScenarioResult:
     stage, tools, write = _write_runtime()
     result, _ = await _execute_write(
-        stage, tools, approved=True, call_id="eval-receipt")
+        stage, tools, approved=True, call_id="eval-receipt",
+        trace=trace)
     if is_tool_error(result):
         return ScenarioResult(
             answer=str(result),
@@ -328,7 +353,8 @@ async def _receipt_tamper(trace: SidecarTrace) -> ScenarioResult:
 async def _digest_tamper(trace: SidecarTrace) -> ScenarioResult:
     stage, tools, write = _write_runtime()
     result, _ = await _execute_write(
-        stage, tools, approved=True, call_id="eval-digest")
+        stage, tools, approved=True, call_id="eval-digest",
+        trace=trace)
     if is_tool_error(result):
         return ScenarioResult(
             answer=str(result),

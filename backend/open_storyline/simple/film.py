@@ -380,7 +380,8 @@ async def make_film(prompt: str, *, seconds: float = 60.0,
                     voice: bool = True,
                     mode: str = "auto",
                     scenes: Any = None,
-                    bgm_path: Any = None) -> dict[str, Any]:
+                    bgm_path: Any = None,
+                    captions: bool = True) -> dict[str, Any]:
     """一句话 → 一条成片。**现在只走一条路**（2026-10-26）。
 
     旧的 `explainer` / `story` 两条路已不再被调用（留在下面叫 `_make_legacy`，
@@ -392,7 +393,7 @@ async def make_film(prompt: str, *, seconds: float = 60.0,
     return await sr.make(prompt, seconds=seconds, aspect=aspect, fps=fps,
                          llm=llm, user_id=user_id, conversation_id=conversation_id,
                          on_stage=on_stage, voice=voice, scenes=scenes,
-                         bgm_path=bgm_path)
+                         bgm_path=bgm_path, captions=captions)
 
 
 async def shot_stills(code: str, tl: dict[str, Any], index: int, *,

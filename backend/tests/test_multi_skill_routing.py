@@ -40,7 +40,7 @@ import agent_framework.registries.multi_skill_runtime as multi_runtime_module  #
 _checks = 0
 _fails = 0
 TEST_VERSION = "D101"
-EXPECTED_CHECKS = 156
+EXPECTED_CHECKS = 157
 
 
 def check(ok: bool, label: str) -> None:
@@ -920,6 +920,8 @@ async def main() -> int:
     await _execute_stage(runtime, tools, "render_video", "c2")
     await _execute_stage(runtime, tools, "render_status", "c3")
     check(runtime.all_done, "three-Skill golden path reaches done")
+    check(runtime.tool_registry(tools).tool_names == [],
+          "multi-Skill completion closes the entire tool surface")
     final_state = RunState()
     runtime.apply_state(final_state)
     reordered_final = final_state.to_json()
@@ -1346,7 +1348,7 @@ async def main() -> int:
     await routed_agent.handle(
         "u", "c-multi", "先提取高光，然后仿写脚本，最后剪辑出片")
     check(
-        capture.seen == ["load_media", "ask_user"],
+        capture.seen == ["load_media"],
         f"Agent.handle exposes only the first current Stage: {capture.seen}",
     )
     check(
