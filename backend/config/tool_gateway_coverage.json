@@ -1,0 +1,430 @@
+{
+  "schema_version": 1,
+  "report_version": "b1-2026-12-05",
+  "inventory_path": "backend/config/tool_inventory.json",
+  "selected": [
+    "ask_user",
+    "confirm_plan",
+    "fetch_url",
+    "find_skill",
+    "grep",
+    "list_cron_jobs",
+    "list_short_films",
+    "list_tasks",
+    "load_skill",
+    "read_file",
+    "read_memory",
+    "read_short_film",
+    "submit_plan",
+    "team_status",
+    "web_search"
+  ],
+  "selected_count": 15,
+  "mapped_names": [
+    "ask_user",
+    "confirm_plan",
+    "fetch_url",
+    "find_skill",
+    "grep",
+    "list_cron_jobs",
+    "list_short_films",
+    "list_tasks",
+    "load_skill",
+    "read_file",
+    "read_memory",
+    "read_short_film",
+    "submit_plan",
+    "team_status",
+    "web_search"
+  ],
+  "mapped_count": 15,
+  "mapped_inventory_names": [
+    "ask_user",
+    "confirm_plan",
+    "export_film_project",
+    "fetch_url",
+    "find_skill",
+    "grep",
+    "list_cron_jobs",
+    "list_short_films",
+    "list_tasks",
+    "load_skill",
+    "make_short_video",
+    "plan_short_film",
+    "read_file",
+    "read_memory",
+    "read_short_film",
+    "render_short_film",
+    "reshoot_shot",
+    "set_film_bgm",
+    "submit_plan",
+    "team_status",
+    "voice_short_film",
+    "web_search"
+  ],
+  "fully_migrated": [
+    "ask_user",
+    "confirm_plan",
+    "fetch_url",
+    "find_skill",
+    "grep",
+    "list_cron_jobs",
+    "list_short_films",
+    "list_tasks",
+    "load_skill",
+    "read_file",
+    "read_memory",
+    "read_short_film",
+    "submit_plan",
+    "team_status",
+    "web_search"
+  ],
+  "fully_migrated_count": 15,
+  "inventory_total": 68,
+  "mapped_total": 22,
+  "unmapped_total": 46,
+  "fully_migrated_total": 15,
+  "mapped_not_fully_migrated_total": 7,
+  "missing_gateway_wrappers": [],
+  "unmapped_selected": [],
+  "write_selected": [],
+  "mcp_selected": [],
+  "entries": [
+    {
+      "canonical_name": "ask_user",
+      "source_type": "meta",
+      "read_only": true,
+      "capability_ids": [
+        "interaction.ask_user"
+      ],
+      "gateway_tool": true,
+      "side_effect": "none",
+      "capability_id": "interaction.ask_user",
+      "surface": "meta",
+      "policy": {
+        "scope": "all_route_stages",
+        "route_bound": false,
+        "side_effect": "none"
+      },
+      "optional": true,
+      "approval": "none",
+      "binding_kind": "native",
+      "binding_tool": "ask_user",
+      "input_schema_digest": "a4e3e9e98b5b72dc501467bfd915fb2805c80a63f63bfaa9a2a1f4b5ace285fc",
+      "runtime_schema_digest": "a4e3e9e98b5b72dc501467bfd915fb2805c80a63f63bfaa9a2a1f4b5ace285fc"
+    },
+    {
+      "canonical_name": "confirm_plan",
+      "source_type": "meta",
+      "read_only": true,
+      "capability_ids": [
+        "plan.confirm"
+      ],
+      "gateway_tool": true,
+      "side_effect": "none",
+      "capability_id": "plan.confirm",
+      "surface": "planning",
+      "policy": {
+        "scope": "planning_round",
+        "route_bound": false,
+        "side_effect": "none"
+      },
+      "optional": true,
+      "approval": "none",
+      "binding_kind": "native",
+      "binding_tool": "confirm_plan",
+      "input_schema_digest": "efddc7bd8bbcef73a14eb1ace1ffdaec81e518ef1e13c1e9271d0b8acb694a49",
+      "runtime_schema_digest": "efddc7bd8bbcef73a14eb1ace1ffdaec81e518ef1e13c1e9271d0b8acb694a49"
+    },
+    {
+      "canonical_name": "fetch_url",
+      "source_type": "native",
+      "read_only": true,
+      "capability_ids": [
+        "web.fetch"
+      ],
+      "gateway_tool": true,
+      "side_effect": "none",
+      "capability_id": "web.fetch",
+      "surface": "system",
+      "policy": {
+        "scope": "global",
+        "route_bound": false,
+        "side_effect": "none"
+      },
+      "optional": true,
+      "approval": "none",
+      "binding_kind": "native",
+      "binding_tool": "fetch_url",
+      "input_schema_digest": "56e45eb53c374755601f8e7e473524660f09b2d1fac42ce837020b38c6d18c6c",
+      "runtime_schema_digest": "56e45eb53c374755601f8e7e473524660f09b2d1fac42ce837020b38c6d18c6c"
+    },
+    {
+      "canonical_name": "find_skill",
+      "source_type": "system",
+      "read_only": true,
+      "capability_ids": [
+        "skill.find"
+      ],
+      "gateway_tool": true,
+      "side_effect": "none",
+      "capability_id": "skill.find",
+      "surface": "system",
+      "policy": {
+        "scope": "global",
+        "route_bound": false,
+        "side_effect": "none"
+      },
+      "optional": true,
+      "approval": "none",
+      "binding_kind": "native",
+      "binding_tool": "find_skill",
+      "input_schema_digest": "c7539250fe4bec715e03d49b6671978a57dd2f69dda96b505767282e46963f96",
+      "runtime_schema_digest": "c7539250fe4bec715e03d49b6671978a57dd2f69dda96b505767282e46963f96"
+    },
+    {
+      "canonical_name": "grep",
+      "source_type": "native",
+      "read_only": true,
+      "capability_ids": [
+        "file.grep"
+      ],
+      "gateway_tool": true,
+      "side_effect": "none",
+      "capability_id": "file.grep",
+      "surface": "system",
+      "policy": {
+        "scope": "global",
+        "route_bound": false,
+        "side_effect": "none"
+      },
+      "optional": true,
+      "approval": "none",
+      "binding_kind": "native",
+      "binding_tool": "grep",
+      "input_schema_digest": "d287d56e66447a281127566edb2ca18bdd36639728d0910e4feae3a4bd07e495",
+      "runtime_schema_digest": "d287d56e66447a281127566edb2ca18bdd36639728d0910e4feae3a4bd07e495"
+    },
+    {
+      "canonical_name": "list_cron_jobs",
+      "source_type": "system",
+      "read_only": true,
+      "capability_ids": [
+        "cron.list"
+      ],
+      "gateway_tool": true,
+      "side_effect": "none",
+      "capability_id": "cron.list",
+      "surface": "system",
+      "policy": {
+        "scope": "global",
+        "route_bound": false,
+        "side_effect": "none"
+      },
+      "optional": true,
+      "approval": "none",
+      "binding_kind": "native",
+      "binding_tool": "list_cron_jobs",
+      "input_schema_digest": "c8a1ac469a826ea3547ac220c7bbfdcd6b58080d4ec596ff2a0149c5ccb9b699",
+      "runtime_schema_digest": "c8a1ac469a826ea3547ac220c7bbfdcd6b58080d4ec596ff2a0149c5ccb9b699"
+    },
+    {
+      "canonical_name": "list_short_films",
+      "source_type": "native",
+      "read_only": true,
+      "capability_ids": [
+        "film.list"
+      ],
+      "gateway_tool": true,
+      "side_effect": "none",
+      "capability_id": "film.list",
+      "surface": "stage",
+      "policy": {},
+      "optional": false,
+      "approval": "none",
+      "binding_kind": "native",
+      "binding_tool": "list_short_films",
+      "input_schema_digest": "c8a1ac469a826ea3547ac220c7bbfdcd6b58080d4ec596ff2a0149c5ccb9b699",
+      "runtime_schema_digest": "c8a1ac469a826ea3547ac220c7bbfdcd6b58080d4ec596ff2a0149c5ccb9b699"
+    },
+    {
+      "canonical_name": "list_tasks",
+      "source_type": "system",
+      "read_only": true,
+      "capability_ids": [
+        "team.tasks.list"
+      ],
+      "gateway_tool": true,
+      "side_effect": "none",
+      "capability_id": "team.tasks.list",
+      "surface": "system",
+      "policy": {
+        "scope": "global",
+        "route_bound": false,
+        "side_effect": "none"
+      },
+      "optional": true,
+      "approval": "none",
+      "binding_kind": "native",
+      "binding_tool": "list_tasks",
+      "input_schema_digest": "c8a1ac469a826ea3547ac220c7bbfdcd6b58080d4ec596ff2a0149c5ccb9b699",
+      "runtime_schema_digest": "c8a1ac469a826ea3547ac220c7bbfdcd6b58080d4ec596ff2a0149c5ccb9b699"
+    },
+    {
+      "canonical_name": "load_skill",
+      "source_type": "system",
+      "read_only": true,
+      "capability_ids": [
+        "skill.load"
+      ],
+      "gateway_tool": true,
+      "side_effect": "none",
+      "capability_id": "skill.load",
+      "surface": "system",
+      "policy": {
+        "scope": "global",
+        "route_bound": false,
+        "side_effect": "none"
+      },
+      "optional": true,
+      "approval": "none",
+      "binding_kind": "native",
+      "binding_tool": "load_skill",
+      "input_schema_digest": "8b0fb3de3425589a8be11ceb2d03a71a21bb15eee981a2487472debedf2be958",
+      "runtime_schema_digest": "8b0fb3de3425589a8be11ceb2d03a71a21bb15eee981a2487472debedf2be958"
+    },
+    {
+      "canonical_name": "read_file",
+      "source_type": "native",
+      "read_only": true,
+      "capability_ids": [
+        "file.read"
+      ],
+      "gateway_tool": true,
+      "side_effect": "none",
+      "capability_id": "file.read",
+      "surface": "system",
+      "policy": {
+        "scope": "global",
+        "route_bound": false,
+        "side_effect": "none"
+      },
+      "optional": true,
+      "approval": "none",
+      "binding_kind": "native",
+      "binding_tool": "read_file",
+      "input_schema_digest": "27025a3a861597c041eabc9482ddef64adc76c06db34c017ffdf168f088bb4bf",
+      "runtime_schema_digest": "27025a3a861597c041eabc9482ddef64adc76c06db34c017ffdf168f088bb4bf"
+    },
+    {
+      "canonical_name": "read_memory",
+      "source_type": "system",
+      "read_only": true,
+      "capability_ids": [
+        "memory.read"
+      ],
+      "gateway_tool": true,
+      "side_effect": "none",
+      "capability_id": "memory.read",
+      "surface": "system",
+      "policy": {
+        "scope": "global",
+        "route_bound": false,
+        "side_effect": "none"
+      },
+      "optional": true,
+      "approval": "none",
+      "binding_kind": "native",
+      "binding_tool": "read_memory",
+      "input_schema_digest": "ee73ef4b19babfd7b5b6ba86edd78858b8f049e4e3bfa5fed806bdb0560bcf9a",
+      "runtime_schema_digest": "ee73ef4b19babfd7b5b6ba86edd78858b8f049e4e3bfa5fed806bdb0560bcf9a"
+    },
+    {
+      "canonical_name": "read_short_film",
+      "source_type": "native",
+      "read_only": true,
+      "capability_ids": [
+        "film.inspect"
+      ],
+      "gateway_tool": true,
+      "side_effect": "none",
+      "capability_id": "film.inspect",
+      "surface": "stage",
+      "policy": {},
+      "optional": false,
+      "approval": "none",
+      "binding_kind": "native",
+      "binding_tool": "read_short_film",
+      "input_schema_digest": "31fd03f57c7d194707b42973665619894475c20d830b62620c00cfdea7442ff2",
+      "runtime_schema_digest": "31fd03f57c7d194707b42973665619894475c20d830b62620c00cfdea7442ff2"
+    },
+    {
+      "canonical_name": "submit_plan",
+      "source_type": "meta",
+      "read_only": true,
+      "capability_ids": [
+        "plan.submit"
+      ],
+      "gateway_tool": true,
+      "side_effect": "none",
+      "capability_id": "plan.submit",
+      "surface": "planning",
+      "policy": {
+        "scope": "planning_round",
+        "route_bound": false,
+        "side_effect": "none"
+      },
+      "optional": true,
+      "approval": "none",
+      "binding_kind": "native",
+      "binding_tool": "submit_plan",
+      "input_schema_digest": "b20ed16a9613f6b2a5d867d1b9571ab701d813808a926ae66c907d2c84f6ca98",
+      "runtime_schema_digest": "b20ed16a9613f6b2a5d867d1b9571ab701d813808a926ae66c907d2c84f6ca98"
+    },
+    {
+      "canonical_name": "team_status",
+      "source_type": "system",
+      "read_only": true,
+      "capability_ids": [
+        "team.status"
+      ],
+      "gateway_tool": true,
+      "side_effect": "none",
+      "capability_id": "team.status",
+      "surface": "system",
+      "policy": {
+        "scope": "global",
+        "route_bound": false,
+        "side_effect": "none"
+      },
+      "optional": true,
+      "approval": "none",
+      "binding_kind": "native",
+      "binding_tool": "team_status",
+      "input_schema_digest": "c8a1ac469a826ea3547ac220c7bbfdcd6b58080d4ec596ff2a0149c5ccb9b699",
+      "runtime_schema_digest": "c8a1ac469a826ea3547ac220c7bbfdcd6b58080d4ec596ff2a0149c5ccb9b699"
+    },
+    {
+      "canonical_name": "web_search",
+      "source_type": "native",
+      "read_only": true,
+      "capability_ids": [
+        "video.search"
+      ],
+      "gateway_tool": true,
+      "side_effect": "none",
+      "capability_id": "video.search",
+      "surface": "stage",
+      "policy": {},
+      "optional": false,
+      "approval": "none",
+      "binding_kind": "native",
+      "binding_tool": "web_search",
+      "input_schema_digest": "f5eeb70221d9459cb06fa4d5ab5f9818afd39c5c08ccf2566e12ad88e5d2f523",
+      "runtime_schema_digest": "f5eeb70221d9459cb06fa4d5ab5f9818afd39c5c08ccf2566e12ad88e5d2f523"
+    }
+  ],
+  "runtime_local_tool_count": 33,
+  "planning_tool_count": 33,
+  "all_canonical_names_count": 35
+}

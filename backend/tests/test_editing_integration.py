@@ -157,7 +157,7 @@ async def main() -> None:
                               "plan_motion", "render_motion_code",
                               "patch_motion_code", "patch_video",
                               # R18：一句话出片是独立起点，没有上游依赖。
-                              "simple_film"},
+                              "simple_film", "plan_short_film"},
               f"链首无依赖节点先可认领：{first_ready}")
         # render_video 对应任务初始被阻塞。
         rv = by_name["render_video"]["id"]

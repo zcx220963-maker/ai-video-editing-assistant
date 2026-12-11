@@ -5,11 +5,19 @@
 -- materials.origin 增 'url'：按链接取料（/fetch_media、fetch_media 工具）新增的入料来源。
 -- 增 'render'：渲染终态的成片登记回素材库（归用户，不随对话删除）。
 -- 增 'art'：出图/抠图产物（代码生成的素材）——R2 由 assets 栏与 image 通道引入。
--- 这三档必须与 schema.sql 的建表期 CHECK **逐项相等**（多/少一档就是新库老库两条口径），
+-- 增 'chat'：对话输入框“＋素材”上传，只服务当前会话，不混入素材库列表。
+-- 这些档必须与 schema.sql 的建表期 CHECK **逐项相等**（多/少一档就是新库老库两条口径），
 -- 由 tests/test_migration_origin.py 常驻断言守着；本文件是唯一执行口，别再另开迁移目录。
 ALTER TABLE materials DROP CONSTRAINT IF EXISTS materials_origin_check;
 ALTER TABLE materials ADD CONSTRAINT materials_origin_check
-  CHECK (origin IN ('upload','library','bgm','url','render','art'));
+  CHECK (origin IN ('upload','library','chat','bgm','url','render','art'));
+
+-- 分片续传也必须记住这次上传的用途：complete 时沿用账本里的 origin，
+-- 否则大文件素材库上传会在拼接完成后错误落成对话素材。
+ALTER TABLE upload_sessions ADD COLUMN IF NOT EXISTS origin text NOT NULL DEFAULT 'upload';
+ALTER TABLE upload_sessions DROP CONSTRAINT IF EXISTS upload_sessions_origin_check;
+ALTER TABLE upload_sessions ADD CONSTRAINT upload_sessions_origin_check
+  CHECK (origin IN ('upload','library','chat'));
 
 -- checkpoint_entries 增 'tool_call' / 'tool_result'（R10：逐调用恢复点）。
 -- 老库的 CHECK 只允许 delta/full/summary，不放宽的话写逐调用条目会直接约束违例。
@@ -120,14 +128,9 @@ ALTER TABLE asset_library ADD COLUMN IF NOT EXISTS scale_safe boolean;
 ALTER TABLE asset_library ADD COLUMN IF NOT EXISTS scale_facts jsonb NOT NULL DEFAULT '{}';
 
 -- R10-T47：压缩摘要复用 checkpoint_entries 落行（合成 run_id="summary:<会话指纹>"，
--- kind='summary'）。约束在这里 DROP+ADD 的写法与 schema.sql 的建表期 CHECK **逐项相等**
--- （与 asset_library.asset_role 那条同规）：本文件是唯一执行口，新建库走 schema.sql、
--- 老库走这里，两边必须落成同一形状，否则「新建库能写摘要、老库写不进去」会变成
--- 一个只在老部署上复现的 bug。
--- 约束名按 PG 对列级 CHECK 的自动命名规则写（<表>_<列>_check）。
-ALTER TABLE checkpoint_entries DROP CONSTRAINT IF EXISTS checkpoint_entries_kind_check;
-ALTER TABLE checkpoint_entries ADD CONSTRAINT checkpoint_entries_kind_check
-  CHECK (kind IN ('delta','full','summary'));
+-- kind='summary'）。约束已经在文件开头统一 DROP+ADD 为完整五档；这里**不能再补一份
+-- 只含 delta/full/summary 的窄约束**——后执行的 ADD 会覆盖前面的放宽，导致 tool_call /
+-- tool_result 在真 PG 上写入失败（服务启动恢复时真机踩过）。
 
 -- 文字库：会话级偏好（用户在「文字库」里挑过的字幕样式档与音色）。
 -- 只存用户真挑过的原始取值，不存派生的档名——理由见 schema.sql 的 conversations 那段。

@@ -145,6 +145,9 @@ class SessionManager:
     def get(self, session_id: str) -> Session | None:
         return self._sessions.get(session_id)
 
+    def drop(self, session_id: str) -> None:
+        self._sessions.pop(str(session_id), None)
+
     def ids(self) -> list[str]:
         """当前活跃会话的 session_id 列表（观测 / 接口用）。"""
         return list(self._sessions.keys())

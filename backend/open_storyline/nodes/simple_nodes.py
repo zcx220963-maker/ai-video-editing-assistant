@@ -37,9 +37,9 @@
 
 from __future__ import annotations
 
-import shutil
 from typing import Any
 
+from agent_framework.graph_memory.events import creative_revision_hash
 from agent_framework.orchestration import BaseNode, NodeConfig, NodeState
 
 from ..simple import deliver, kernel, pipeline, project, showrunner
@@ -91,7 +91,7 @@ class PlanShortFilmNode(_ShortFilmNode):
         "把一句话变成一份**分镜表**：片名、整片画法基调、每镜多长、每镜画什么、用什么技术。"
         "不渲染，几十秒。**镜数与镜长由模型按内容定**，不由公式算。"
         "拿到 `plan` 后：要给用户看讲法就直接列 `shots`；要出片就调 "
-        "`write_short_shots`（它会把 plan 从 Store 里读出来，不用你重传）。"
+        "`make_short_video`，把 `plan` 原样传入 `scenes`。"
     )
     required_nodes: list[str] = []
     # 没有上游：这是这条线的起点。
@@ -148,6 +148,9 @@ class WriteShortShotsNode(_ShortFilmNode):
         "旁白与配乐是两条独立音轨：`voice=false` 也能单独配乐（`bgm` 会写进工程，"
         "`render_short_film` 直接用它）。"
         "出片前想先看画面，传 `preview=true` 会回每镜一张静帧链接。"
+        "**本节点只负责从分镜新建影片，不接受 film_id。**"
+        "给已有影片加旁白或按现有字幕配音必须调用原生工具 "
+        "`voice_short_film(film_id)`，不要用本节点重建分镜。"
     )
     required_nodes = ["plan_short_film"]
     output_keys = ("film_id",)
@@ -201,7 +204,11 @@ class WriteShortShotsNode(_ShortFilmNode):
             voice=bool(inputs.get("voice", True)), scenes=scenes,
             bgm_path=(_picked or {}).get("path"))
 
-        film_id = project.new_id()
+        film_id = project.main_film_id(user_id, conv_id)
+        version_hash = creative_revision_hash(
+            plan=got.get("plan") or {}, shot_code=got.get("code") or "",
+            timeline=got.get("secs") or [])
+        version_id = f"ver-{version_hash[:24]}"
         try:
             project.save(film_id, code=got["code"], prompt=prompt, seconds=seconds,
                          aspect=aspect, fps=kernel.DEFAULT_FPS, plan=got["plan"],
@@ -209,7 +216,9 @@ class WriteShortShotsNode(_ShortFilmNode):
                          bodies=got["bodies"], audit=got.get("audit") or {},
                          coverage=got.get("coverage") or {}, calls=got["calls"],
                          rewritten=got.get("rewritten"),
-                         fallback=got.get("fallback"), mode=got.get("mode") or "")
+                         fallback=got.get("fallback"), mode=got.get("mode") or "",
+                         owner_user_id=user_id, conversation_id=conv_id,
+                         version_id=version_id, version_hash=version_hash)
             (project.dir_of(film_id) / "film.tsx").write_text(got["code"],
                                                               encoding="utf-8")
         except OSError:
@@ -224,6 +233,8 @@ class WriteShortShotsNode(_ShortFilmNode):
                 from pathlib import Path
 
                 track = None
+                voice_track = None
+                bgm_meta: dict[str, Any] = {}
                 vinfo = got.get("voice") or {}
                 if vinfo and not vinfo.get("degraded"):
                     from ..simple import voice as vo
@@ -231,6 +242,7 @@ class WriteShortShotsNode(_ShortFilmNode):
                     track = vo.build_track(
                         [Path(p) if p else None for p in vinfo.get("files") or []],
                         got["secs"], kernel.out_dir() / f"track-{film_id}.m4a")
+                    voice_track = track
                 if bgm_name or _picked is not None:
                     from agent_framework import bgm as bgm_pick
 
@@ -240,11 +252,20 @@ class WriteShortShotsNode(_ShortFilmNode):
                         total_sec=got["total_sec"], work_dir=kernel.out_dir() / "bgm",
                         bgm_name=bgm_name, picked=_picked)
                     bgm_used = (tune or {}).get("filename") or ""
+                    if tune:
+                        bgm_meta = {
+                            "filename": tune.get("filename") or "",
+                            "material_id": tune.get("material_id") or "",
+                            "origin": tune.get("origin") or "",
+                        }
                 if track is not None:
-                    dst = project.dir_of(film_id) / "audio.m4a"
-                    if Path(track).resolve() != dst.resolve():
-                        shutil.copyfile(track, dst)
-                    project.update(film_id, audio="audio.m4a")
+                    bundle = pipeline.save_voice_bundle(
+                        film_id, vinfo,
+                        voice_track=voice_track,
+                        final_track=track,
+                        bgm=bgm_meta,
+                    )
+                    project.update(film_id, user_id=user_id, **bundle)
                     audio_name = "audio.m4a"
             except Exception as exc:  # noqa: BLE001 —— 音轨失败不该拦写镜
                 audio_error = f"{type(exc).__name__}: {exc}"
@@ -262,6 +283,7 @@ class WriteShortShotsNode(_ShortFilmNode):
             "variety": got.get("variety"),
             "voice": ("none" if not (got.get("voice") or {}) else
                       ("failed" if (got.get("voice") or {}).get("degraded") else "ok")),
+            "voice_failed_shots": (got.get("voice") or {}).get("failed") or [],
             "audio": audio_name,
             "bgm": bgm_used,
         }
@@ -301,14 +323,31 @@ class RenderShortFilmNode(_ShortFilmNode):
         film_id = str(inputs.get("film_id") or (up or {}).get("film_id") or "").strip()
         if not film_id:
             raise ValueError("没有工程：先调 write_short_shots，或传 film_id")
-        proj = project.load(film_id)
+        try:
+            proj = project.load(film_id, user_id=user_id)
+        except PermissionError as exc:
+            raise ValueError("影片不属于当前用户") from exc
         # 渲 + 合音轨 + 上传**只有一份实现**（`pipeline.render_and_publish`）：
         # 这段原来在 HTTP、原生工具、节点里各抄了一遍，改一处忘另一处。
         got = await pipeline.render_and_publish(
             film_id, storage=self.storage, user_id=user_id)
+        jobs = self.storage.render_jobs
+        job_row = await jobs.get(state.session_id, state.artifact_id)
+        await jobs.succeed(
+            state.session_id,
+            state.artifact_id,
+            str(got.get("object_key") or ""),
+            float(got.get("duration") or 0.0),
+            result={
+                k: v for k, v in got.items()
+                if k not in {"media_url"}
+            },
+            attempt=str((job_row or {}).get("attempt") or "") or None,
+        )
         return {
             **got,
             "title": str((proj.get("plan") or {}).get("title") or ""),
+            "voice_failed_shots": (proj.get("voice_profile") or {}).get("failed_shots") or [],
             "__model_view__": {k: got[k] for k in
                                ("film_id", "duration", "shots", "voice", "size_mb")},
         }

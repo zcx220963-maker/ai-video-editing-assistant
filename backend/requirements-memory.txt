@@ -1,0 +1,7 @@
+# Memory v2 optional runtime.
+# Install only when GRAPH_MEMORY_MODE is enabled:
+#   pip install -r requirements-memory.txt
+#
+# Graphiti is imported lazily. Keeping it out of requirements.txt means existing
+# installs and tests remain unchanged when Memory v2 is disabled.
+graphiti-core[falkordb]==0.32.1

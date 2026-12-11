@@ -68,6 +68,13 @@ LIVE_DOCS: tuple[str, ...] = (
     "docs/设计-导入的skill自动接入写手-2026-10-23.md",
 )
 
+from _legacy_support import skip_if_missing
+
+skip_if_missing(
+    [ROOT / rel for rel in LIVE_DOCS],
+    reason="documentation set referenced by this legacy audit no longer exists",
+)
+
 #: **当时快照**，不对账。每条必须写明为什么——「不想改」不是理由。
 POINT_IN_TIME: dict[str, str] = {
     "backend/docs/audit-2026-10-01-剪辑流程根因报告.md":

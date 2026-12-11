@@ -41,12 +41,18 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
 
 from open_storyline.motion import code_spec as cs  # noqa: E402
+from _legacy_support import skip_if_missing
 
 FAIL: list[str] = []
 
 SKILL = Path(__file__).resolve().parents[1] / "examples/retired/motion_explainer"
 INDEX = SKILL / "shots/INDEX.md"
 SHOTS = SKILL / "shots"
+
+skip_if_missing(
+    [SKILL / "SKILL.md", INDEX],
+    reason="retired motion_explainer card library",
+)
 
 #: 一整行卡片：`- \`类别/卡名\` [能量] — 描述 … | 时长 … | 适用 … | demo \`目录\` N B`
 LINE_RE = re.compile(

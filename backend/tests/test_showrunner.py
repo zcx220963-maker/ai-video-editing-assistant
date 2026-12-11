@@ -66,6 +66,11 @@ def main() -> int:
                   "shots": [{"sec": 3, "text": "x", "plan": "y"}]})
     check(b["tone"] == "冷蓝" and b["motif"] == "星", "dict 形状保住画法基调与贯穿物")
     check(len(b["sources"]) == 1, "sources 不丢（出处账要跟着走）")
+    no_caps = sr.normalize(shots(2, 2, 2))
+    sr.suppress_captions(no_caps)
+    check(no_caps["caption"]["mode"] == "none"
+          and all(s["caption"]["mode"] == "none" for s in no_caps["shots"]),
+          "关闭字幕时整片与每镜都落到 caption.mode=none")
 
     print("\n④ 物理判据：只有全黑/全白算「没渲出来」")
     check(sr.physical({"readings": {"mean_lum": 1.0}}) == "black", "1/255 → black")
@@ -73,6 +78,19 @@ def main() -> int:
     check(sr.physical({"readings": {"mean_lum": 27.0}}) == "ok",
           "27/255 → ok（偏暗是审美，不打回）")
     check(sr.physical({"readings": {}}) == "unknown", "没读数 → unknown（不当通过）")
+
+    print("\n④-b 质检依赖超时必须跳过，不能永久卡住整片")
+
+    async def slow_audit():
+        await asyncio.sleep(0.2)
+        return "late"
+
+    audit_errors: list[str] = []
+    timed_out = asyncio.run(sr._audit_call(
+        "质检抽帧", slow_audit(), 0.01, audit_errors))
+    check(timed_out is None and audit_errors
+          and "超时" in audit_errors[0],
+          "单次质检调用超时会被记录并跳过")
 
     print("\n⑤ 前两镜摘要：写手要看到「前面画过什么」")
     three = sr.normalize(shots(3, 3, 3))["shots"]

@@ -42,6 +42,9 @@ from agent_framework.orchestration import _safe
 from agent_framework.server import create_app
 from agent_framework.session import SessionManager
 from agent_framework.storage import build_storage
+from agent_framework.registries.capability_registry import CapabilityRegistry
+from agent_framework.registries.contracts import CapabilitySpec, ToolBinding
+from agent_framework.registries.gateway import SystemToolGateway
 from agent_framework.tool import Tool, ToolError, ToolRegistry
 from open_storyline.nodes.core_nodes import PatchVideoNode
 
@@ -137,12 +140,35 @@ def _names() -> tuple[str, str]:
 
 
 def _build(storage, registry):
-    app = create_app(
-        Agent(llm=ScriptedLLM(steps=[("answer", "x")]), registry=registry,
-            session_manager=SessionManager(storage),
-            context_builder=ContextBuilder(DEFAULT_SYSTEM_PROMPT),
-            config=AgentConfig(max_iterations=2), storage=storage),
-        InMemoryMessageQueue(), storage=storage)
+    specs = {
+        f"test.{name}": CapabilitySpec(
+            id=f"test.{name}",
+            tool=name,
+            read_only=False,
+            approval="required",
+            surface="system",
+            policy={"scope": "system", "side_effect": "write"},
+            bindings=(ToolBinding("native", name),),
+        )
+        for name in registry.tool_names
+    }
+    capabilities = CapabilityRegistry(registry, specs)
+    gateway = SystemToolGateway(
+        master=registry,
+        capabilities=capabilities,
+        capability_ids=tuple(specs),
+        call_id_prefix="system-test",
+    )
+    agent = Agent(
+        llm=ScriptedLLM(steps=[("answer", "x")]),
+        registry=registry,
+        session_manager=SessionManager(storage),
+        context_builder=ContextBuilder(DEFAULT_SYSTEM_PROMPT),
+        config=AgentConfig(max_iterations=2),
+        storage=storage,
+    )
+    agent.system_tool_gateway = gateway
+    app = create_app(agent, InMemoryMessageQueue(), storage=storage)
     return app
 
 

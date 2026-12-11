@@ -32,6 +32,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, AsyncIterator, Callable
 
+from .douyin_open_cli import (
+    DouyinCliError,
+    DouyinOpenCli,
+    extract_douyin_video_id,
+    extract_high_quality_text,
+    is_douyin_url,
+)
 from .ingest import IngestRejected, ingest_bytes, ingest_local_file, safe_segment
 from .storage import Storage
 from .storage.media import kind_of
@@ -80,6 +87,8 @@ class FetchPolicy:
     timeout: float = 60.0
     allow_ytdlp: bool = True
     ytdlp: Callable[..., Path] | None = None    # 注入点：离线测试塞假下载器
+    allow_douyin_cli: bool = True
+    douyin_cli: Any | None = None               # 注入点：官方 CLI 适配器
 
 
 # --------------------------------------------------------------------------
@@ -163,12 +172,32 @@ def normalize_url(url: str) -> str:
     """把「裸主机」链接补成 https://：用户常直接贴 `www.x.com/a/b`，
     它 urlparse 出来的 scheme 是空的，被 `ensure_safe_url` 拒成「(无协议)」——
     对贴链接的人来说那是句看不懂的报错，而不是他没写协议。
+
+    分享文案里常夹着“复制打开抖音”等中文，不能要求整段就是一个 URL；
+    这里从文本中取出第一段可识别的 http(s)/www/域名链接。
     """
     u = url.strip()
-    if u and not urllib.parse.urlparse(u).scheme:
-        host = u.split("/", 1)[0]
-        if re.fullmatch(r"[^:/\s?#]+\.[A-Za-z][A-Za-z0-9]*(:\d+)?", host):
-            return "https://" + u
+    if not u:
+        return u
+    parsed = urllib.parse.urlparse(u)
+    if parsed.scheme:
+        return u
+    # 分享文本：显式 URL > www 域名 > 普通域名。遇到中文、空白、引号或
+    # 常见中文标点就停，避免把“复制打开…”整句粘进 URL。
+    candidate = re.search(
+        r"(?<![\w./-])(?P<url>"
+        r"(?:(?:https?)://|//|www\.|(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}(?::\d+)?)"
+        r"[^\s<>\"'\u4e00-\u9fff，。；！？、）】]*)",
+        u,
+        re.I,
+    )
+    if candidate:
+        got = candidate.group("url")
+        if got.startswith("//"):
+            return "https:" + got
+        if not got.lower().startswith(("http://", "https://")):
+            return "https://" + got
+        return got
     return u
 
 
@@ -341,6 +370,205 @@ def default_ytdlp_runner(url: str, dst_dir: Path, max_bytes: int) -> Path:
 
 
 # --------------------------------------------------------------------------
+# 官方 douyin-open-cli：只补作品 ID / 文本，不冒充媒体下载
+# --------------------------------------------------------------------------
+
+def _douyin_cli_code(payload: dict[str, Any]) -> str:
+    error = payload.get("error")
+    if isinstance(error, dict):
+        code = error.get("code") or error.get("type")
+        if isinstance(code, str) and code.strip():
+            return code.strip()[:80]
+    data = payload.get("data")
+    if isinstance(data, dict):
+        status = data.get("credential_status")
+        if status in {"missing", "expired"}:
+            return "AUTH_REQUIRED"
+        if data.get("logged_in") is False:
+            return "AUTH_REQUIRED"
+        status = data.get("status")
+        if isinstance(status, str) and status.strip():
+            return status.strip()[:80]
+    return "DOUYIN_CLI_TEXT_UNAVAILABLE"
+
+
+async def _resolve_douyin_item_id(url: str, *, timeout: float) -> str:
+    item_id = extract_douyin_video_id(url)
+    if item_id:
+        return item_id
+    resp, final_url = await asyncio.to_thread(_open, url, timeout)
+    try:
+        item_id = extract_douyin_video_id(final_url)
+        if item_id:
+            return item_id
+        try:
+            body = await asyncio.to_thread(resp.read, _PAGE_MAX_BYTES)
+        except Exception:  # noqa: BLE001 - identity probing is best effort
+            return ""
+        return extract_douyin_video_id(
+            (body or b"").decode("utf-8", errors="replace"))
+    finally:
+        try:
+            resp.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+async def _probe_douyin_metadata(
+    url: str,
+    policy: FetchPolicy,
+) -> dict[str, Any] | None:
+    """Return safe metadata for a Douyin URL; never replace a media-byte result."""
+    if not policy.allow_douyin_cli or not is_douyin_url(url):
+        return None
+    try:
+        item_id = await _resolve_douyin_item_id(url, timeout=policy.timeout)
+    except FetchRejected as exc:
+        return {
+            "item_id": "",
+            "status": "share_url_unresolved",
+            "reason": exc.message[:200],
+            "download_supported": False,
+        }
+    except Exception as exc:  # noqa: BLE001 - metadata probing is optional
+        return {
+            "item_id": "",
+            "status": "share_url_unresolved",
+            "reason": type(exc).__name__,
+            "download_supported": False,
+        }
+    if not item_id:
+        return {
+            "item_id": "",
+            "status": "video_id_unresolved",
+            "reason": "分享页未暴露作品 ID",
+            "download_supported": False,
+        }
+
+    cli = policy.douyin_cli or DouyinOpenCli(
+        timeout=min(max(policy.timeout, 5.0), 20.0))
+    try:
+        payload = await cli.video_text(item_id)
+    except DouyinCliError as exc:
+        return {
+            "item_id": item_id,
+            "status": "cli_unavailable",
+            "reason": f"{exc.code}: {exc.message}"[:240],
+            "download_supported": False,
+        }
+    except Exception as exc:  # noqa: BLE001
+        return {
+            "item_id": item_id,
+            "status": "cli_unavailable",
+            "reason": type(exc).__name__,
+            "download_supported": False,
+        }
+
+    text = extract_high_quality_text(payload)
+    ok = payload.get("ok") is True
+    return {
+        "item_id": item_id,
+        "status": "text_ready" if ok and text else _douyin_cli_code(payload),
+        "cli_ok": ok,
+        "text_available": bool(text),
+        "high_quality_text": text,
+        "untrusted_text": bool(text),
+        "download_supported": False,
+    }
+
+
+def _attach_douyin_metadata(
+    result: dict[str, Any],
+    metadata: dict[str, Any] | None,
+) -> dict[str, Any]:
+    if metadata is None:
+        return result
+    enriched = dict(result)
+    source_metadata = dict(enriched.get("source_metadata") or {})
+    source_metadata["douyin_open_cli"] = metadata
+    enriched["source_metadata"] = source_metadata
+    return enriched
+
+
+def _douyin_failure_hint(metadata: dict[str, Any] | None) -> str:
+    if not metadata:
+        return ""
+    item_id = metadata.get("item_id") or "未解析"
+    status = metadata.get("status") or "unknown"
+    if metadata.get("text_available"):
+        text_note = (
+            f"官方文本接口已取到文案（{len(metadata.get('high_quality_text') or '')} 字）")
+    elif status == "AUTH_REQUIRED":
+        text_note = "官方 CLI 尚未登录，可执行 douyin-open-cli auth login"
+    else:
+        text_note = f"官方 CLI 状态 {status}"
+    return (
+        f"抖音官方 CLI 已接入：作品 ID={item_id}；{text_note}。"
+        "官方 CLI 只提供作品文案，不提供第三方视频或音频下载；"
+        "请先保存视频后上传，或提供可下载的音频/视频直链。"
+    )
+
+
+async def _fetch_media_core(
+    storage: Storage,
+    url: str,
+    *,
+    user_id: str,
+    conversation_id: str,
+    policy: FetchPolicy,
+) -> dict[str, Any]:
+    max_bytes = policy.max_mb * 1024 * 1024
+
+    # 候选直取目标：扩展名自证 → 就它一条；否则先嗅页面，嗅不到（或嗅到的不是自己）
+    # 也把原 URL 留作候选——响应头里的 Content-Type 仍能认出血统直链。
+    if _has_media_ext(url):
+        targets = [url]
+    else:
+        sniffed = await _sniff_video_url(url, timeout=policy.timeout)
+        targets = [url] if not sniffed or sniffed == url else [sniffed, url]
+    if not policy.allow_ytdlp:
+        targets = targets[:1]     # 没有兜底可退，多试一条只会拖慢报错
+
+    for target in targets:
+        try:
+            return await _fetch_direct(
+                storage, target, user_id=user_id,
+                conversation_id=conversation_id,
+                max_bytes=max_bytes, timeout=policy.timeout)
+        except FetchRejected as e:
+            # 只有「类型不对」值得换策略；超限、内网、源站故障就地抛出。
+            if e.status != 415:
+                raise
+            last = e
+    if not policy.allow_ytdlp:
+        raise last
+
+    sess = f"url:{safe_segment(user_id, 'u')}"
+    art = safe_segment(conversation_id, "c")
+    work = storage.workspace.dir_for(sess, art)
+    try:
+        runner = policy.ytdlp or default_ytdlp_runner
+        try:
+            path = await asyncio.to_thread(runner, url, work, max_bytes)
+        except FetchRejected:
+            raise
+        except Exception as e:  # noqa: BLE001 - yt-dlp 的失败类型五花八门，统一成 502
+            raise FetchRejected(502,
+                                f"yt-dlp 解析失败：{type(e).__name__}: {str(e)[:200]}。"
+                                "站点解析器会随对方改版失效（先试 pip install -U yt-dlp）；"
+                                "需要登录态的站点把浏览器 cookie 文件路径写进 YTDLP_COOKIES_FILE"
+                                ) from None
+        try:
+            return await ingest_local_file(
+                storage, path, user_id=user_id, conversation_id=conversation_id,
+                origin="url", max_bytes=max_bytes)
+        except IngestRejected as e:
+            raise FetchRejected(e.status, e.message) from None
+    finally:
+        storage.workspace.cleanup(sess, art)      # 下载产物一律不留本地（spec §6）
+
+
+# --------------------------------------------------------------------------
 # 入口
 # --------------------------------------------------------------------------
 
@@ -362,54 +590,17 @@ async def fetch_media(
     err = ensure_safe_url(url)
     if err:
         raise FetchRejected(400, err.removeprefix("Error: "))
-    max_bytes = pol.max_mb * 1024 * 1024
-
-    # 候选直取目标：扩展名自证 → 就它一条；否则先嗅页面，嗅不到（或嗅到的不是自己）
-    # 也把原 URL 留作候选——响应头里的 Content-Type 仍能认出血统直链。
-    if _has_media_ext(url):
-        targets = [url]
-    else:
-        sniffed = await _sniff_video_url(url, timeout=pol.timeout)
-        targets = [url] if not sniffed or sniffed == url else [sniffed, url]
-    if not pol.allow_ytdlp:
-        targets = targets[:1]     # 没有兜底可退，多试一条只会拖慢报错
-
-    for target in targets:
-        try:
-            return await _fetch_direct(storage, target, user_id=user_id,
-                                       conversation_id=conversation_id,
-                                       max_bytes=max_bytes, timeout=pol.timeout)
-        except FetchRejected as e:
-            # 只有「类型不对」值得换策略；超限、内网、源站故障就地抛出。
-            if e.status != 415:
-                raise
-            last = e
-    if not pol.allow_ytdlp:
-        raise last
-
-    sess = f"url:{safe_segment(user_id, 'u')}"
-    art = safe_segment(conversation_id, "c")
-    work = storage.workspace.dir_for(sess, art)
+    douyin_metadata = await _probe_douyin_metadata(url, pol)
     try:
-        runner = pol.ytdlp or default_ytdlp_runner
-        try:
-            path = await asyncio.to_thread(runner, url, work, max_bytes)
-        except FetchRejected:
-            raise
-        except Exception as e:  # noqa: BLE001 - yt-dlp 的失败类型五花八门，统一成 502
-            raise FetchRejected(502,
-                                f"yt-dlp 解析失败：{type(e).__name__}: {str(e)[:200]}。"
-                                "站点解析器会随对方改版失效（先试 pip install -U yt-dlp）；"
-                                "需要登录态的站点把浏览器 cookie 文件路径写进 YTDLP_COOKIES_FILE"
-                                ) from None
-        try:
-            return await ingest_local_file(
-                storage, path, user_id=user_id, conversation_id=conversation_id,
-                origin="url", max_bytes=max_bytes)
-        except IngestRejected as e:
-            raise FetchRejected(e.status, e.message) from None
-    finally:
-        storage.workspace.cleanup(sess, art)      # 下载产物一律不留本地（spec §6）
+        result = await _fetch_media_core(
+            storage, url, user_id=user_id,
+            conversation_id=conversation_id, policy=pol)
+    except FetchRejected as exc:
+        hint = _douyin_failure_hint(douyin_metadata)
+        if hint:
+            exc.message = f"{exc.message} {hint}".strip()
+        raise
+    return _attach_douyin_metadata(result, douyin_metadata)
 
 
 __all__ = ["DEFAULT_MAX_FETCH_MB", "FetchPolicy", "FetchRejected", "JS_RUNTIME_PRIORITY",

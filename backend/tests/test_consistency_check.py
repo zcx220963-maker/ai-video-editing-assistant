@@ -10,6 +10,8 @@
 from __future__ import annotations
 
 import sys
+import json
+from types import SimpleNamespace
 from pathlib import Path
 from typing import Any
 
@@ -276,6 +278,60 @@ def case_skill_field_names() -> None:
           "不收产出字段这一份 → 正是那条假告警（用例守得住）")
 
 
+def case_structured_names() -> None:
+    print("\n=== ⑤b Capability/Workflow/Route/技能名 → 结构化非工具词 ===")
+    capability = SimpleNamespace(
+        outputs=("unverified_in_code", "bgm_metadata", "video_object_key",
+                 "verified_result", "zip_url"),
+        aliases={"video": "object_key", "media_url": "mp4_url"},
+    )
+    workflow = SimpleNamespace(
+        id="video_create_planned",
+        skill="short_video_skill",
+        stages=(SimpleNamespace(
+            id="confirm_storyboard",
+            section="video-create-confirm",
+            produces=("plan_hash", "media_url"),
+            gate={"approve": "create", "adjust": "plan_storyboard"},
+        ),),
+    )
+    route = SimpleNamespace(
+        id="audio_bgm_edit",
+        intent="audio_bgm_edit",
+        workflow="short_video_skill:bgm_edit",
+    )
+    structured = C.structured_non_tool_names(
+        capabilities=[capability],
+        workflows=[workflow],
+        routes=[route],
+        skill_names=["default_editing_workflow_skill"],
+    )
+    body = (
+        "unverified_in_code bgm_metadata video_object_key verified_result zip_url "
+        "object_key mp4_url video_create_planned confirm_storyboard plan_hash "
+        "audio_bgm_edit default_editing_workflow analyze_shots"
+    )
+    bad = C.unknown_tools_in_skills(
+        {"s": body}, {"load_media"}, param_keys=structured)
+    check(bad == ["analyze_shots"],
+          f"结构化合法词不误报，未知工具仍报出：{bad}")
+    for field in ("unverified_in_code", "bgm_metadata", "video_object_key",
+                  "verified_result", "zip_url"):
+        check(field not in C._SKILL_NOT_TOOLS,
+              f"「{field}」来自 capability 输出契约，不靠黑名单")
+
+    root = Path(__file__).resolve().parents[1]
+    raw = json.loads((root / "config" / "capabilities.json").read_text(encoding="utf-8"))
+    outputs = {
+        name
+        for row in raw["capabilities"]
+        for name in (row.get("outputs") or ())
+    }
+    check({"unverified_in_code", "bgm_metadata", "video_object_key",
+           "verified_result", "zip_url"} <= outputs,
+          "真实 capabilities.json 已补齐工具回执字段")
+
+
 def case_real_skill_bodies() -> None:
     """③b **真实技能正文**里那些「像工具名但不是工具」的读数名必须被放行。
 
@@ -346,6 +402,7 @@ def main() -> None:
     case_prompt_named_tools_reachable()
     case_report_text()
     case_skill_field_names()
+    case_structured_names()
     case_real_skill_bodies()
     print()
     if FAIL:

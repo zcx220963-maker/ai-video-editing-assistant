@@ -105,6 +105,8 @@ DNS = {
     "media.example.com": "93.184.216.34",   # 公网地址
     "site.example.com": "93.184.216.35",
     "other.example.com": "93.184.216.36",
+    "www.douyin.com": "93.184.216.37",
+    "v.douyin.com": "93.184.216.38",
     "inside.example.com": "10.0.0.5",        # 解析到内网 → 必须被拦
 }
 _real_getaddrinfo = socket.getaddrinfo
@@ -133,6 +135,16 @@ class Ctx:
 
     async def rows(self, user_id: str) -> int:
         return await self.s.db.count("materials", where={"owner_user_id": user_id})
+
+
+class FakeDouyinCli:
+    def __init__(self, payload: dict) -> None:
+        self.payload = payload
+        self.calls: list[str] = []
+
+    async def video_text(self, video_id: str) -> dict:
+        self.calls.append(video_id)
+        return self.payload
 
 
 # --------------------------------------------------------------------------
@@ -241,6 +253,78 @@ async def case_ytdlp_fallback(ctx: Ctx) -> None:
     check(ctx.ws_root in work.parents, "下载落在临时工作区内")
     check(not work.exists() and not any(work.parent.rglob("*")),
           "finally 整目录回收（本地不留下载产物）")
+
+
+async def case_douyin_official_cli_metadata(ctx: Ctx) -> None:
+    uid, cid = "u-douyin-cli", "c-douyin-cli"
+    item_id = "7697563931107282217"
+    share_url = "https://v.douyin.com/CT1SbSok2FQ/"
+    ctx.net.add(
+        share_url,
+        f'<html><body>{{"itemId":"{item_id}"}}</body></html>'.encode(),
+        **{"Content-Type": "text/html"},
+    )
+
+    def fake_ytdlp(url: str, dst_dir: Path, max_bytes: int) -> Path:
+        dst_dir.mkdir(parents=True, exist_ok=True)
+        f = dst_dir / "douyin.mp4"
+        f.write_bytes(b"FAKE-MP4-" + bytes(range(64)))
+        return f
+
+    cli = FakeDouyinCli({
+        "ok": True,
+        "data": {"high_quality_text": "这是官方 CLI 返回的作品文案"},
+    })
+    pol = FetchPolicy(
+        max_mb=8,
+        timeout=5.0,
+        ytdlp=fake_ytdlp,
+        douyin_cli=cli,
+    )
+    res = await fetch_media(
+        ctx.s, share_url, user_id=uid, conversation_id=cid, policy=pol)
+    check(cli.calls == [item_id],
+          "short share URL resolves to the item ID used by official CLI")
+    meta = (res.get("source_metadata") or {}).get("douyin_open_cli") or {}
+    check(meta.get("status") == "text_ready"
+          and meta.get("text_available") is True,
+          "official text metadata is attached to the material result")
+    check(meta.get("download_supported") is False,
+          "official CLI metadata never claims media download support")
+    check(res["material_id"].startswith("mat-"),
+          "actual media bytes still come from the existing download path")
+
+    uid2, cid2 = "u-douyin-cli-fail", "c-douyin-cli-fail"
+    page = f"https://www.douyin.com/video/{item_id}"
+    ctx.net.add(
+        page,
+        b"<html><body>Douyin public work</body></html>",
+        **{"Content-Type": "text/html"},
+    )
+
+    def failed_ytdlp(url: str, dst_dir: Path, max_bytes: int) -> Path:
+        raise FetchRejected(502, "Fresh cookies are needed")
+
+    auth_cli = FakeDouyinCli({
+        "ok": False,
+        "error": {"code": "AUTH_REQUIRED"},
+        "data": {"credential_status": "missing", "logged_in": False},
+    })
+    try:
+        await fetch_media(
+            ctx.s, page, user_id=uid2, conversation_id=cid2,
+            policy=FetchPolicy(
+                timeout=5.0, ytdlp=failed_ytdlp, douyin_cli=auth_cli))
+        check(False, "Douyin media download still fails closed")
+    except FetchRejected as exc:
+        check(exc.status == 502, "official CLI does not turn text into fake media")
+        check("抖音官方 CLI 已接入" in exc.message
+              and "不提供第三方视频或音频下载" in exc.message,
+              "failure explains the official CLI capability boundary")
+        check("auth login" in exc.message,
+              "unauthenticated official CLI gives the exact next step")
+    check(await ctx.rows(uid2) == 0,
+          "official CLI metadata does not create a materials row on failure")
 
 
 async def case_ytdlp_no_output(ctx: Ctx) -> None:
@@ -704,6 +788,17 @@ async def case_bare_host_normalized(ctx: Ctx) -> None:
           f"裸主机链接补出 https:// 后照常取料（实到 {ctx.net.calls}）")
     check(media_fetch.normalize_url("www.bilibili.com/video/BV1bV4y177V9")
           == "https://www.bilibili.com/video/BV1bV4y177V9", "不带协议的贴链接能认出来")
+    check(media_fetch.normalize_url("//media.example.com/sea/bare.mp4")
+          == "https://media.example.com/sea/bare.mp4",
+          "协议相对链接补成 https")
+    check(media_fetch.normalize_url(
+              "复制打开抖音 https://v.douyin.com/abc123/ 看视频")
+          == "https://v.douyin.com/abc123/",
+          "从中文分享文案中取出 URL")
+    check(media_fetch.normalize_url(
+              "www.bilibili.com/video/BV1bV4y177V9 复制后打开")
+          == "https://www.bilibili.com/video/BV1bV4y177V9",
+          "裸域名后面跟中文说明也能截出链接")
     check(media_fetch.normalize_url("https://x.com/a") == "https://x.com/a",
           "已带协议的原样交给护栏")
     check(media_fetch.normalize_url("  ftp://x/a  ") == "ftp://x/a",
@@ -751,6 +846,7 @@ CASES = [
     ("og:video 嗅探", case_sniff_og_video),
     ("<video> 标签嗅探", case_sniff_video_tag),
     ("yt-dlp 兜底 + 工作区回收", case_ytdlp_fallback),
+    ("抖音官方 CLI 元数据", case_douyin_official_cli_metadata),
     ("yt-dlp 空产出", case_ytdlp_no_output),
     ("yt-dlp 崩溃映射 502", case_ytdlp_crash_mapped),
     ("yt-dlp 参数与 cookie 来源", case_ytdlp_runner_opts),

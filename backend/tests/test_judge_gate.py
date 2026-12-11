@@ -24,6 +24,7 @@ from pathlib import Path as _Path
 _sys.path.insert(0, str(_Path(__file__).resolve().parent.parent))
 
 import asyncio
+import os
 import sys
 from types import SimpleNamespace
 
@@ -247,12 +248,18 @@ async def part7_channel_gate() -> None:
         check(await jm.get_judge() is None, "既无 Jev 又无模型密钥 → None（不白调一次）")
 
         sec.resolve_api_key = lambda uid="", **kw: _key("sk-fake-not-printed")
+        check(
+            await jm.get_judge() is None,
+            "有主模型密钥但未显式开启兜底 → None（避免测试/脚本误扣费）",
+        )
+        os.environ["JUDGE_MAIN_LLM_FALLBACK"] = "1"
         got = await jm.get_judge()
-        check(got is jm, "只有主模型密钥 → 兜底通道开（返回 judge 模块本身）")
+        check(got is jm, "显式开启后只有主模型密钥 → 兜底通道开")
 
         jm._cfg_for = _jev
         check(await jm.get_judge() is jm, "页面配的 Jev 三件套也算通道（旧实现只认 env）")
     finally:
+        os.environ.pop("JUDGE_MAIN_LLM_FALLBACK", None)
         jm.get_judge, jm._cfg_for, sec.resolve_api_key = saved_get, saved_for, saved_resolve
 
     # 线上形状：get_judge 是协程，返回的模块上真有一个可调用的 judge
@@ -275,9 +282,17 @@ async def part7_channel_gate() -> None:
     jm._post_systemone = _fake_post
     try:
         jm._cfg_for = _none_cfg
+        v0 = await jm.judge(
+            "是否假称已出卡?", text="都准备好了",
+            facts={"plan_candidates": 0})
+        check(
+            v0 is None and hits["llm"] == 0,
+            "未显式开启主模型兜底 → 无 Jev 时不发第二意见请求",
+        )
+        os.environ["JUDGE_MAIN_LLM_FALLBACK"] = "1"
         v1 = await jm.judge("是否假称已出卡?", text="都准备好了", facts={"plan_candidates": 0})
         check(v1 is not None and hits["llm"] == 1 and hits["systemone"] == 0,
-              "没配 Jev → judge() 走主 LLM 兜底（不再直接返回 None）")
+              "显式开启后没配 Jev → judge() 走主 LLM 兜底")
 
         jm._cfg_for = _jev
         v2 = await jm.judge("是否假称已出卡?", text="都准备好了", facts={"plan_candidates": 0})
@@ -285,6 +300,7 @@ async def part7_channel_gate() -> None:
               and hits["systemone"] == 1 and hits["llm"] == 1,
               "配了 Jev → 走 /systemone 的 Noul 概率，不碰主 LLM")
     finally:
+        os.environ.pop("JUDGE_MAIN_LLM_FALLBACK", None)
         jm._judge_with_llm, jm._post_systemone = saved_llm, saved_post
         jm._cfg_for = saved_for
 

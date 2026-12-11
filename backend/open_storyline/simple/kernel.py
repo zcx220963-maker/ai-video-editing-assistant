@@ -24,6 +24,9 @@ from pathlib import Path
 from typing import Any
 
 from ..motion import remotion_client as rc
+from ..simple_runtime.kernel_helpers import (
+    cache_key, clamp_seconds, extract_code, frames_of, norm_aspect, props_of,
+)
 from .fixes import before_lint      # 确定性修补：必须在 lint 之前（见 fixes.py）
 
 DEFAULT_SECONDS = 6.0
@@ -104,50 +107,6 @@ _SYSTEM = """你是做动态图形的。写**一个** Remotion 组件，把用�
 `@dg/motion` 的 `useT / lerp / seg / E`；`@dg/tokens` 的 `TOKENS`；
 `@dg/lib/draw/*` 的 Arrow / Book / Building / Chart / Clock / Coin / Crown /
 Face / Figure / Gear / Machine / Scale / Vehicle。"""
-
-
-_FENCE_RE = re.compile(r"```(?:tsx|ts|jsx|javascript|typescript)\s*\n(.*?)```", re.S)
-_ANY_FENCE_RE = re.compile(r"```[a-zA-Z]*\s*\n(.*?)```", re.S)
-
-
-def extract_code(text: str) -> str:
-    """从回话里取那段 TSX：先认语言标记明确的块，其次最长的块，最后从首个 import 起。"""
-    blocks = [b.strip() for b in _FENCE_RE.findall(text or "") if b.strip()]
-    if not blocks:
-        blocks = [b.strip() for b in _ANY_FENCE_RE.findall(text or "") if b.strip()]
-    if blocks:
-        return max(blocks, key=len)
-    raw = (text or "").strip()
-    at = raw.find("import ")
-    return raw[at:].strip() if at >= 0 else ""
-
-
-def clamp_seconds(value: Any) -> float:
-    try:
-        v = float(value)
-    except (TypeError, ValueError):
-        v = DEFAULT_SECONDS
-    return max(MIN_SECONDS, min(MAX_SECONDS, v))
-
-
-def norm_aspect(value: Any) -> str:
-    v = str(value or "").strip().lower()
-    return v if v in ASPECTS else DEFAULT_ASPECT
-
-
-def frames_of(seconds: float, fps: int) -> int:
-    return max(1, int(round(seconds * fps)))
-
-
-def props_of(seconds: float, aspect: str, fps: int = DEFAULT_FPS) -> dict[str, Any]:
-    return {"durationInFrames": frames_of(seconds, fps), "fps": int(fps),
-            "aspect": norm_aspect(aspect), "text": ""}
-
-
-def cache_key(code: str, *, aspect: str, fps: int, frames: int) -> str:
-    """产物身份：同一段代码 + 同一组注入参数 = 同一份像素。"""
-    blob = f"{aspect}|{fps}|{frames}|{code}".encode("utf-8")
-    return hashlib.sha256(blob).hexdigest()[:16]
 
 
 #: 进程内只绑一次存储：命令行跑这条链时没有 `_boot()` 替我们绑，
@@ -319,7 +278,8 @@ async def stills_frames(code: str, frames: list[int], *,
 async def render(code: str, *, seconds: float = DEFAULT_SECONDS,
                  aspect: str = DEFAULT_ASPECT, fps: int = DEFAULT_FPS,
                  out_path: str | Path | None = None, draft: bool = False,
-                 base: str | None = None) -> tuple[Path, dict[str, Any]]:
+                 base: str | None = None,
+                 on_progress: Any = None) -> tuple[Path, dict[str, Any]]:
     """渲成片并落盘。返回 ``(路径, 渲染回执)``。
 
     **超时按帧数算，不用固定值**：`rc.render_shot` 缺省 900 秒，而渲染是纯 CPU、
@@ -334,13 +294,61 @@ async def render(code: str, *, seconds: float = DEFAULT_SECONDS,
     key = cache_key(code, aspect=aspect, fps=fps, frames=frames)
     # 0.6 秒/帧是实测 330ms 的两倍余量，再加 300 秒给 bundle 与首帧。
     timeout = max(900, int(frames * 0.6) + 300)
+
+    def progress(done: int, total: int) -> None:
+        if on_progress is None:
+            return
+        try:
+            on_progress(done, total)
+        except Exception:  # noqa: BLE001 - 进度回投不能影响渲染
+            pass
+
+    progress(0, frames)
+    stop = asyncio.Event()
+
+    async def poll_progress() -> None:
+        while not stop.is_set():
+            await asyncio.sleep(1.5)
+            try:
+                row = await asyncio.to_thread(
+                    rc.render_progress, key, base=base, timeout=8)
+            except Exception:  # noqa: BLE001 - 短查询失败下一轮再试
+                continue
+            if not row.get("found"):
+                continue
+            if row.get("status") == "done":
+                progress(frames, frames)
+                return
+            raw_progress = float(row.get("progress") or 0)
+            rendered = int(row.get("rendered_frames") or 0)
+            done = max(rendered, round(raw_progress * frames))
+            progress(max(0, min(frames, done)), frames)
+
+    progress_task = asyncio.create_task(poll_progress())
     try:
-        res = await asyncio.to_thread(
-            rc.render_shot, code=code, cache_key=key, input_props=props,
-            render={"draft": True} if draft else None, base=base, timeout=timeout)
+        try:
+            res = await asyncio.to_thread(
+                rc.render_shot, code=code, cache_key=key, input_props=props,
+                render={"draft": True} if draft else None, base=base, timeout=timeout)
+        except asyncio.CancelledError:
+            # 外层 cancel guard 已经取消 Agent；这里再通知 Remotion 主动中止
+            # renderMedia 和它下面的 ffmpeg。线程本身不可 kill，但远端任务会退出。
+            try:
+                await asyncio.to_thread(rc.cancel_render, key, base=base)
+            except Exception:  # noqa: BLE001 - 取消失败也要继续向上抛取消
+                pass
+            raise
+        finally:
+            stop.set()
+            progress_task.cancel()
+            try:
+                await progress_task
+            except (asyncio.CancelledError, Exception):
+                pass
     except rc.RemotionError as exc:
         raise KernelError("render", f"渲染失败：{exc}",
                           lint_errors=list(getattr(exc, "lint_errors", []) or [])) from exc
+    progress(frames, frames)
 
     dest = Path(out_path) if out_path else (out_dir() / f"{key}.mp4")
     try:

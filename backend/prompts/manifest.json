@@ -75,11 +75,6 @@
       "referenced_by": ["ask_user", "submit_plan"], "fixed": false, "max_bytes": 746,
       "desc": "同上，规划轮变体（多一条正路：直接 submit_plan）。"
     },
-    "no_popup_note": {
-      "file": "no_popup_note.md", "phase": "guard", "kind": "conditional",
-      "referenced_by": ["ask_user"], "fixed": false, "max_bytes": 244,
-      "desc": "弹窗打回用尽后，让用户知道这句本该是个弹窗。"
-    },
     "plan_card_nudge": {
       "file": "plan_card_nudge.md", "phase": "guard", "kind": "conditional",
       "referenced_by": ["submit_plan"], "fixed": false, "max_bytes": 655,

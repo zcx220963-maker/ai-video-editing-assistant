@@ -1,0 +1,76 @@
+{
+  "routes": {
+    "video_create_direct": {
+      "intent": "video_create",
+      "workflow": "short_video_skill:video_create_direct",
+      "version": 1,
+      "read_only": false,
+      "fallback": "resolve_from_context",
+      "policy": {"max_retries": 2}
+    },
+    "video_create_planned": {
+      "intent": "video_create",
+      "workflow": "short_video_skill:video_create_planned",
+      "version": 1,
+      "read_only": false,
+      "fallback": "resolve_from_context",
+      "policy": {"max_retries": 2}
+    },
+    "video_create_from_storyboard": {
+      "intent": "video_create_from_storyboard",
+      "workflow": "short_video_skill:video_create_from_storyboard",
+      "version": 1,
+      "read_only": false,
+      "fallback": "resolve_from_context",
+      "policy": {"max_retries": 1}
+    },
+    "video_edit": {
+      "intent": "video_edit",
+      "workflow": "short_video_skill:video_edit",
+      "version": 1,
+      "read_only": false,
+      "fallback": "resolve_from_context",
+      "policy": {"max_retries": 2}
+    },
+    "video_render": {
+      "intent": "video_render",
+      "workflow": "short_video_skill:video_render",
+      "version": 1,
+      "read_only": false,
+      "fallback": "resolve_from_context",
+      "policy": {"max_retries": 2}
+    },
+    "video_export": {
+      "intent": "video_export",
+      "workflow": "short_video_skill:video_export",
+      "version": 1,
+      "read_only": false,
+      "fallback": "resolve_from_context",
+      "policy": {"max_retries": 2}
+    },
+    "audio_edit": {
+      "intent": "audio_edit",
+      "workflow": "short_video_skill:audio_edit",
+      "version": 1,
+      "read_only": false,
+      "fallback": "resolve_from_context",
+      "policy": {"max_retries": 2}
+    },
+    "audio_bgm_edit": {
+      "intent": "audio_bgm_edit",
+      "workflow": "short_video_skill:bgm_edit",
+      "version": 1,
+      "read_only": false,
+      "fallback": "resolve_from_context",
+      "policy": {"max_retries": 2}
+    },
+    "audio_voice_edit": {
+      "intent": "audio_voice_edit",
+      "workflow": "short_video_skill:voice_edit",
+      "version": 1,
+      "read_only": false,
+      "fallback": "resolve_from_context",
+      "policy": {"max_retries": 2}
+    }
+  }
+}

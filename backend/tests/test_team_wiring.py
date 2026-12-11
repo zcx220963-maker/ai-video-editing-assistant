@@ -76,11 +76,9 @@ async def part1_team_tools(tmp: Path) -> None:
     check(need.issubset(set(reg.tool_names)), f"团队 8 工具全部注册：{sorted(need)}")
 
     plan = json.loads(await reg.execute("plan_editing_team", {}))
-    # 26 = 剪辑链 21 + 零素材那条链的三个终点（plan_motion / render_motion_code /
-    # patch_motion_code）
-    # + 口播那条链的选区改终点（patch_video）+ 简洁线起点（simple_film，R18）；
-    # 节点普查在 test_video_editing 里钉死，这里跟着涨。写一处，四处断言都读它。
-    N_TASKS = 26
+    # 29 = the current offline DAG, including retired graph-only mocks and the
+    # three atomic short-film nodes. test_video_editing pins the same set.
+    N_TASKS = 29
     check(len(plan["created_tasks"]) == N_TASKS,
           f"DAG 自动组队 → {N_TASKS} 个任务（实际 {len(plan['created_tasks'])}）")
     board_files = list((team1_root / "tasks" / "default" / "default").glob("task_*.json"))
@@ -211,7 +209,9 @@ async def part2_defaults(tmp: Path) -> None:
     check(rt.checkpoint is not None, "checkpoint 默认开启")
     # 回归：SessionManager 空实例是 falsy，曾因 `or` 判断被丢弃 → 会话不入库
     check(rt.agent.session_manager.storage is rt.storage, "会话历史句柄真正接入 Agent（读装配进来的存储）")
-    await rt.agent.handle("smoke_u", "smoke_c", "冒烟一下")
+    # Interactive read-only chat intentionally runs without a checkpoint now.
+    # Exercise the default checkpoint wiring through the unattended path.
+    await rt.agent.handle("smoke_u", "smoke_c", "冒烟一下", interactive=False)
     rows = await rt.storage.messages.history("smoke_u", "smoke_c")
     check([r["role"] for r in rows] == ["user", "assistant"]
           and rows[0]["content"] == "冒烟一下",
@@ -367,7 +367,8 @@ async def part5_spawn_child_toolset(tmp: Path) -> None:
     check(spawn is not None, "主注册表里有 spawn_subagent")
     if spawn is None:
         return
-    child = spawn._runner._build_child_registry()
+    spawn_physical = getattr(spawn, "_gateway_inner_tool", spawn)
+    child = spawn_physical._runner._build_child_registry()
     names = set(child.tool_names)
     check({"read_file", "write_file", "edit_file", "grep"} <= names,
           f"子 Agent 真拿得到文件工具（实得 {sorted(names)}）")

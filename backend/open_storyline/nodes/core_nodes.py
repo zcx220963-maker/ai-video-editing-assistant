@@ -13,6 +13,7 @@ import asyncio
 import copy
 import hashlib
 import json
+import logging
 import random
 import re
 import uuid
@@ -38,6 +39,8 @@ from .. import timeline_edit as te
 from ..mediaops import MediaError
 from ..providers import ProviderError, Providers
 from ..settings import Settings
+
+logger = logging.getLogger(__name__)
 
 # ── MoviePy 浮点边界兜底 ──────────────────────────────────────────
 # subclipped(end_time) 在 end_time==clip.duration 时因浮点误差可能判越界。
@@ -195,10 +198,10 @@ class SearchMediaNode(StoryNode):
     # 理解成「素材库什么都能搜」，拿曲名连搜 6 轮；这个节点当时写死 `kinds=("video",)`，
     # 每轮都回 `found: []`，同参重复闸拦下后模型仍原地重试，最后停滞守卫收口。
     # 现在 kinds 可传，空结果也点明「只搜了视频」——失败要说清失败在哪，模型才换得动。
-    # 配乐其实根本不必检索：`plan_motion` 的 `bgm` 收曲名，渲染前会按文件名解析。
+    # 配乐其实不必检索：`make_short_video` 的 `bgm` 收曲名/素材 id。
     description = ("在素材库中检索素材（用户未上传时使用）。默认只搜视频；"
                    "找配乐传 kinds=['audio']，找图片传 kinds=['image']。"
-                   "配乐也可以不检索，直接在 plan_motion 的 bgm 里写曲名。")
+                   "配乐也可以不检索，直接在 make_short_video 的 bgm 里写曲名。")
     input_schema = _obj("检索关键词", {
         "query": {"type": "string"},
         "kinds": {"type": "array",
@@ -242,10 +245,10 @@ class SearchMediaNode(StoryNode):
         }
         if fell_back:
             out["hint"] = ("视频没命中，这次按曲名回落搜了音频。配乐也可以不检索，"
-                           "直接在 plan_motion 的 bgm 里写曲名，渲染前会按文件名解析。")
+                           "直接在 make_short_video 的 bgm 里写曲名。")
         elif not rows and kinds == ("video",):
             out["hint"] = ("这次只搜了视频。找配乐用 kinds=['audio']，找图片用 "
-                           "kinds=['image']；也可以不检索，直接在 plan_motion 的 "
+                           "kinds=['image']；也可以不检索，直接在 make_short_video 的 "
                            "bgm 里写曲名，渲染前会按文件名解析。")
         return out
 
@@ -362,6 +365,7 @@ class AsrNode(StoryNode):
     async def process(self, state, inputs):
         warnings: list[str] = []
         pcaps = self.providers.caps
+        asr_key, asr_source = await self.providers.resolve_asr_key(state.user_id)
 
         async def _process_one(clip):
             if not clip.get("has_audio"):
@@ -394,9 +398,14 @@ class AsrNode(StoryNode):
                     f"{clip['id']}: 音频 {audio_dur:.0f}s，ASR 预算已夹到 "
                     f"{asr_timeout:.0f}s（传输上限 {_tool_timeout:.0f}s）；超长音频建议先分段。")
             try:
+                if str(pcaps.asr_provider or "local").lower() == "local":
+                    asr_call = asyncio.to_thread(self.providers.transcribe, wav)
+                else:
+                    asr_call = asyncio.to_thread(
+                        self.providers.transcribe, wav,
+                        api_key=asr_key, key_source=asr_source)
                 segs = await self._capped(
-                    asyncio.to_thread(self.providers.transcribe, wav),
-                    timeout=asr_timeout)
+                    asr_call, timeout=asr_timeout)
             except (ProviderError, TimeoutError) as e:
                 return [], [f"{clip['id']}: ASR 降级 {type(e).__name__}: {str(e)[:120]}"]
             clip_segs = [{"clip": clip["id"], "text": s["text"],
@@ -1336,8 +1345,13 @@ class GenerateAITransitionNode(StoryNode):
                         "style": style,
                         "between": [a["group_id"], b["group_id"]],
                         "duration": caps.transition_sec}
-            except Exception:
-                return None  # 转场缺失不阻断主链路
+            except Exception as exc:  # noqa: BLE001 - 转场缺失不阻断主链路
+                logger.warning(
+                    "AI 转场片段生成失败 %s → %s（%s: %s）",
+                    a.get("group_id"), b.get("group_id"),
+                    type(exc).__name__, exc,
+                )
+                return None
 
         pairs = list(zip(groups, groups[1:]))
         done = await asyncio.gather(*[_one(i, a, b) for i, (a, b) in enumerate(pairs)])
@@ -4089,13 +4103,27 @@ def _render_via_ffmpeg(tl: dict[str, Any], dst: Path, notify=None) -> None:
         idx += 1
         filter_parts.append(f"[{idx}:a]adelay=0|0[a{idx}]")
     mix_labels = "".join(f"[a{i}]" for i in range(1, idx + 1))
+    mix_filter = f"{mix_labels}amix=inputs={idx}:duration=longest"
     filter_complex = ";".join(filter_parts) + (
-        f";{mix_labels}amix=inputs={idx}:duration=longest:normalize=0[aout]")
-    mediaops.ffmpeg(*inputs,
-                    "-filter_complex", filter_complex,
-                    "-map", "0:v", "-map", "[aout]",
-                    "-c:v", "copy", "-c:a", "aac",
-                    "-shortest", str(dst))
+        f";{mix_filter}:normalize=0[aout]")
+    try:
+        mediaops.ffmpeg(*inputs,
+                        "-filter_complex", filter_complex,
+                        "-map", "0:v", "-map", "[aout]",
+                        "-c:v", "copy", "-c:a", "aac",
+                        "-shortest", str(dst))
+    except Exception as exc:
+        # ffmpeg < 5.1 has no amix.normalize. Its default divides every input
+        # by the input count; volume=N restores the same loudness as normalize=0.
+        if "normalize" not in str(exc) or "not found" not in str(exc):
+            raise
+        legacy_filter = ";".join(filter_parts) + (
+            f";{mix_filter},volume={idx}[aout]")
+        mediaops.ffmpeg(*inputs,
+                        "-filter_complex", legacy_filter,
+                        "-map", "0:v", "-map", "[aout]",
+                        "-c:v", "copy", "-c:a", "aac",
+                        "-shortest", str(dst))
     say("encoding", 96)
 
 

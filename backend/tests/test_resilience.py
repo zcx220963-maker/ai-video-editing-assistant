@@ -12,7 +12,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from agent_framework.agent import _last_render_failed                 # noqa: E402
+from agent_framework.agent import (                                  # noqa: E402
+    _last_render_failed, _render_failure_non_retryable,
+    _render_failure_view, _render_result_digest, _render_work_key)
 from agent_framework.skill import Skill, SkillLoader                  # noqa: E402
 from open_storyline.motion import code_spec as cs                   # noqa: E402
 
@@ -56,6 +58,35 @@ def main() -> int:
     check(_last_render_failed(bad, "render_web"), "上一次同步失败 → 放行重交")
     check(_last_render_failed(async_bad, "render_motion_code"),
           "上一次排队后在 render_status 里失败 → 放行重交")
+
+    print("\n〔②-A〕渲染回执的稳定指纹：进度秒数变化不掩盖同一个错误")
+    r1 = {"node": "render_short_film", "render": {
+        "status": "failed", "stage": "queued", "seconds_since_update": 0.4,
+        "error": "渲染任务异常：渲染失败：makeCancelSignal is not defined"}}
+    r2 = {"node": "render_short_film", "render": {
+        "status": "failed", "stage": "queued", "seconds_since_update": 0.3,
+        "error": "渲染任务异常：渲染失败：makeCancelSignal is not defined"}}
+    check(_render_failure_view(r1) is not None, "JSON 失败回执被识别")
+    check(_render_result_digest("render_short_film", r1)
+          == _render_result_digest("render_short_film", r2),
+          "★ seconds_since_update 改变，但确定性错误指纹不变")
+    check(_render_failure_non_retryable(r1),
+          "★ ReferenceError 类错误标成不可重试")
+    transient = {"node": "render_short_film", "render": {
+        "status": "failed", "stage": "render", "error": "Connection refused"}}
+    check(not _render_failure_non_retryable(transient),
+          "连接拒绝仍允许一次重试")
+    full = {"prompt": "p", "scenes": {"shots": [{"text": "a", "sec": 1}]},
+            "aspect": "portrait", "style": "explainer", "render": True,
+            "voice": True, "seconds": 59.5}
+    preview = {**full, "render": False, "voice": False, "seconds": 60}
+    check(_render_work_key("make_short_video", full)
+          == _render_work_key("make_short_video", preview),
+          "★ 只改 render/voice/seconds 仍算同一份创作输入，不能绕过确定性失败闸")
+    changed = {**full, "scenes": {"shots": [{"text": "b", "sec": 1}]}}
+    check(_render_work_key("make_short_video", full)
+          != _render_work_key("make_short_video", changed),
+          "真正改了分镜内容可以重新尝试")
 
     print("\n〔③〕字色自动修")
     code = ("<div style={{background:'#fffffe'}}><h1 style={{color:'#ffffff'}}>标题</h1>"

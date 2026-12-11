@@ -40,7 +40,9 @@ class FetchMediaTool(Tool):
                 "视频/音频/图片直链、含视频的网页、或站点播放页都可以，"
                 "取回后直接入库成为一条素材。返回 material_id，"
                 "剪辑第一步把它原样传给 load_media(material_ids=[…])；"
-                "不要把返回的文件名当路径用。多条链接就调用多次。")
+                "不要把返回的文件名当路径用。多条链接就调用多次。"
+                "抖音链接会同时尝试官方 douyin-open-cli 读取作品文案；"
+                "官方 CLI 不提供视频或音频下载，不能把文案当成已取到媒体。")
 
     @property
     def parameters(self) -> dict[str, Any]:

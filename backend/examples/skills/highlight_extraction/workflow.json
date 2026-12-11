@@ -1,0 +1,50 @@
+{
+  "name": "highlight_extraction_skill",
+  "version": 1,
+  "workflows": {
+    "highlight_extraction": {
+      "description": "读取素材语音，转写并提取符合用户要求的高光片段",
+      "inputs": [],
+      "outputs": ["highlight_result"],
+      "stages": [
+        {
+          "id": "ingest",
+          "section": "highlight-extraction",
+          "capabilities": ["storyline.load_media"],
+          "requires": ["user_request"],
+          "produces": ["media_loaded"],
+          "artifact_map": {"media_loaded": "output.clips"},
+          "completion_when": {"output.clips": "__nonempty_list__"},
+          "completion": {"capability": "storyline.load_media"}
+        },
+        {
+          "id": "transcribe",
+          "section": "highlight-extraction",
+          "capabilities": [
+            "storyline.asr",
+            "storyline.read_node_history",
+            "storyline.correct_transcript"
+          ],
+          "requires": ["media_loaded"],
+          "produces": ["transcript_result"],
+          "artifact_map": {"transcript_result": "output.asr_segments"},
+          "completion_when": {"output.asr_segments": "__nonempty_list__"},
+          "completion": {"capability": "storyline.asr"}
+        },
+        {
+          "id": "select_segments",
+          "section": "highlight-extraction",
+          "capabilities": [
+            "storyline.read_node_history",
+            "storyline.speech_rough_cut"
+          ],
+          "requires": ["transcript_result"],
+          "produces": ["highlight_result"],
+          "artifact_map": {"highlight_result": "output.rough_clips"},
+          "completion_when": {"output.rough_clips": "__nonempty_list__"},
+          "completion": {"capability": "storyline.speech_rough_cut"}
+        }
+      ]
+    }
+  }
+}

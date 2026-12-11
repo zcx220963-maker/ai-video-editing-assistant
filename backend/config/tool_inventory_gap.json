@@ -1,0 +1,264 @@
+{
+  "schema_version": 1,
+  "report_version": "b1a-2026-12-05",
+  "source_inventory": {
+    "path": "backend/config/tool_inventory.json",
+    "sha256": "c014897de674e968daa1a2b97399458cd75972a57ed972738d53df5e9ae838a0",
+    "expected": {
+      "total": 75,
+      "non_mcp": 42,
+      "mcp": 33
+    },
+    "actual": {
+      "total": 68,
+      "non_mcp": 35,
+      "mcp": 33,
+      "source_types": {
+        "mcp": 33,
+        "meta": 3,
+        "native": 16,
+        "system": 16
+      },
+      "source_surfaces": {
+        "main_runtime": 66,
+        "planning_round": 2
+      },
+      "mapped": 10,
+      "unmapped": 58
+    },
+    "known_conflict": []
+  },
+  "count_contract": {
+    "expected_total": 75,
+    "actual_total": 68,
+    "expected_non_mcp": 42,
+    "actual_non_mcp": 35,
+    "expected_mcp": 33,
+    "actual_mcp": 33,
+    "difference": {
+      "total": -7,
+      "non_mcp": -7,
+      "mcp": 0
+    },
+    "plan_reference": "codex-attachment:03d77ddd-0ece-4845-9031-9e00f0218b3d/Pasted text.txt:87",
+    "plan_reference_sha256": "30A438AE0C3B0FEBA0F28B8BCA6006240847E44964BE930392C5374DCC2E7A59",
+    "plan_reference_is_name_inventory": false,
+    "plan_reference_note": "The plan contains only the arithmetic 75 = 42 native + 33 MCP. It does not enumerate the 42 names."
+  },
+  "gap_entries": [
+    {
+      "slot": 1,
+      "candidate_name": "recall_graph_memory",
+      "classification": "conditional",
+      "current_canonical_present": false,
+      "count_effect": "Not in the current B0 inventory because graph memory is off. It would be added only when GRAPH_MEMORY_MODE enables context injection and a writer exists.",
+      "should_restore": false,
+      "evidence": [
+        {
+          "kind": "code",
+          "ref": "backend/run_server.py:484-487",
+          "text": "RecallGraphMemoryTool is registered only after graph_memory.config.injects_context and graph_memory.writer are true."
+        },
+        {
+          "kind": "code",
+          "ref": "backend/agent_framework/graph_memory/tools.py:11",
+          "text": "RecallGraphMemoryTool.name returns recall_graph_memory."
+        },
+        {
+          "kind": "runtime",
+          "ref": "backend/config/tool_inventory.json",
+          "text": "The current canonical inventory has no recall_graph_memory."
+        }
+      ]
+    },
+    {
+      "slot": 2,
+      "candidate_name": "style_look",
+      "classification": "retired",
+      "current_canonical_present": false,
+      "count_effect": "A historical native tool removed from the production registry when the style-channel refactor landed.",
+      "should_restore": false,
+      "evidence": [
+        {
+          "kind": "git",
+          "ref": "commit 5266ec4:backend/agent_framework/tools/style.py",
+          "text": "StyleLookTool.name returned style_look and register_style_tools registered it."
+        },
+        {
+          "kind": "git",
+          "ref": "commit d467454",
+          "text": "The style-channel refactor removed register_style_tools from backend/run_server.py."
+        },
+        {
+          "kind": "current",
+          "ref": "backend/agent_framework/tools/style.py",
+          "text": "The file is absent from the current tree."
+        }
+      ]
+    },
+    {
+      "slot": 3,
+      "candidate_name": "plan_short_film",
+      "classification": "moved-to-MCP",
+      "current_canonical_present": true,
+      "count_effect": "The name is present exactly once in the current canonical inventory as a Storyline MCP tool. The old local class must not be counted again as a native tool.",
+      "should_restore": false,
+      "evidence": [
+        {
+          "kind": "code",
+          "ref": "backend/agent_framework/tools/short_video.py",
+          "text": "PlanShortFilmTool remains as an offline/local class, but the production assembly does not register it as native."
+        },
+        {
+          "kind": "config",
+          "ref": "backend/examples/storyline/config.toml:73-76",
+          "text": "The simple-video line is exposed as plan_short_film through the Storyline MCP whitelist."
+        },
+        {
+          "kind": "inventory",
+          "ref": "backend/config/tool_inventory.json",
+          "text": "plan_short_film is present once with source_type=mcp."
+        }
+      ]
+    },
+    {
+      "slot": 4,
+      "candidate_name": "render_short_film",
+      "classification": "moved-to-MCP",
+      "current_canonical_present": true,
+      "count_effect": "The name is present exactly once as a live Storyline MCP tool; the local class is not a second canonical tool.",
+      "should_restore": false,
+      "evidence": [
+        {
+          "kind": "code",
+          "ref": "backend/agent_framework/tools/short_video.py",
+          "text": "RenderShortFilmTool remains as an offline/local class."
+        },
+        {
+          "kind": "config",
+          "ref": "backend/examples/storyline/config.toml:73-76",
+          "text": "render_short_film is in the Storyline MCP whitelist."
+        },
+        {
+          "kind": "inventory",
+          "ref": "backend/config/tool_inventory.json",
+          "text": "render_short_film is present once with source_type=mcp."
+        }
+      ]
+    },
+    {
+      "slot": 5,
+      "candidate_name": "read_node_history",
+      "classification": "moved-to-MCP",
+      "current_canonical_present": true,
+      "count_effect": "The historical local ReadNodeHistoryTool is now represented by the live Storyline MCP name, not an additional native tool.",
+      "should_restore": false,
+      "evidence": [
+        {
+          "kind": "code",
+          "ref": "backend/agent_framework/video_editing.py",
+          "text": "ReadNodeHistoryTool.name returns read_node_history in the local/offline implementation."
+        },
+        {
+          "kind": "config",
+          "ref": "backend/examples/storyline/config.toml:56-60",
+          "text": "read_node_history is listed as a Storyline control tool."
+        },
+        {
+          "kind": "inventory",
+          "ref": "backend/config/tool_inventory.json",
+          "text": "read_node_history is present once with source_type=mcp."
+        }
+      ]
+    },
+    {
+      "slot": 6,
+      "candidate_name": "simple_film",
+      "classification": "renamed",
+      "current_canonical_present": false,
+      "count_effect": "Replaced by the three atomic nodes plan_short_film, write_short_shots, and render_short_film; simple_film itself must not be restored as a fourth tool.",
+      "should_restore": false,
+      "evidence": [
+        {
+          "kind": "git",
+          "ref": "commit 70f2cbd",
+          "text": "The commit explicitly replaces the black-box simple_film node with the three atomic simple-video nodes."
+        },
+        {
+          "kind": "config",
+          "ref": "backend/examples/storyline/config.toml:73-76",
+          "text": "The current whitelist names the three replacements and not simple_film."
+        }
+      ]
+    },
+    {
+      "slot": 7,
+      "candidate_name": "plan_motion",
+      "classification": "retired",
+      "current_canonical_present": false,
+      "count_effect": "The motion-chain names are explicitly retired from the live Storyline whitelist. They are not evidence for restoring seven native tools.",
+      "should_restore": false,
+      "evidence": [
+        {
+          "kind": "config",
+          "ref": "backend/examples/storyline/config.toml:42-47",
+          "text": "The current comments state plan_motion, render_motion_code, and patch_motion_code were removed from the whitelist."
+        },
+        {
+          "kind": "git",
+          "ref": "commit 5adfcfe",
+          "text": "The motion-chain removal commit records the deletion of the old motion path."
+        }
+      ]
+    }
+  ],
+  "additional_historical_candidates": [
+    {
+      "name": "render_motion_code",
+      "classification": "retired",
+      "evidence": "backend/examples/storyline/config.toml:42-47"
+    },
+    {
+      "name": "patch_motion_code",
+      "classification": "retired",
+      "evidence": "backend/examples/storyline/config.toml:42-47"
+    },
+    {
+      "name": "search_illustration",
+      "classification": "retired",
+      "evidence": "backend/examples/storyline/config.toml:48-52"
+    },
+    {
+      "name": "select_illustration",
+      "classification": "retired",
+      "evidence": "backend/examples/storyline/config.toml:48-52"
+    },
+    {
+      "name": "imagegen",
+      "classification": "retired",
+      "evidence": "backend/examples/storyline/config.toml:48-52"
+    }
+  ],
+  "source_checks": {
+    "current_canonical_total": 68,
+    "main_runtime_count": 66,
+    "planning_round_count": 2,
+    "live_storyline_mcp_count": 33,
+    "tools_endpoint_unique_count": 66,
+    "startup_log_68_tool_line": ".runtime/logs/8003-deploy-20261205-012052.stdout.log",
+    "current_runtime_registration_source": "backend/run_server.py; build_runtime path",
+    "current_live_mcp_source": "Storyline MCP tools/list via tool_inventory.collect_storyline_snapshots",
+    "dynamic_mcp_status": "not enumerated in B0; current startup evidence reports only Storyline connected"
+  },
+  "conclusion": {
+    "recommended_baseline_total": 68,
+    "recommended_baseline_non_mcp": 35,
+    "recommended_baseline_mcp": 33,
+    "baseline_status": "candidate_for_decision_approval",
+    "reason": "No seven distinct current non-MCP tool names can be produced from code, registration paths, live MCP data, startup logs, or the supplied plan. Historical names are moved, renamed, retired, or conditional and must not be re-added as a fabricated count.",
+    "requires_tool_restoration": false,
+    "unexplained_gap_count": 6,
+    "named_conditional_count": 1,
+    "target_75_must_not_be_claimed_complete": true
+  }
+}

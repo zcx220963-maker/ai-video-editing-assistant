@@ -13,7 +13,9 @@ from __future__ import annotations
 import sys as _sys; from pathlib import Path as _Path; _sys.path.insert(0, str(_Path(__file__).resolve().parent.parent))
 
 import sys
+import tempfile
 import types
+from pathlib import Path
 
 sys.stdout.reconfigure(encoding="utf-8")
 
@@ -122,6 +124,50 @@ def main() -> None:
         check(False, "faster-whisper 缺失时必须抛 ProviderError")
     except ProviderError as e:
         check("未安装" in str(e), f"依赖缺失也归一为 ProviderError（{e}）")
+
+    # ---------- ⑥ SiliconFlow 云 ASR 返回分段，优先于本地 ----------
+    import openai
+
+    class _CloudSeg:
+        def __init__(self, start, end, text):
+            self.start, self.end, self.text = start, end, text
+
+    class _CloudTranscriptions:
+        def create(self, **kwargs):
+            assert kwargs["response_format"] == "verbose_json"
+            assert kwargs["timestamp_granularities"] == ["segment"]
+            return types.SimpleNamespace(segments=[
+                _CloudSeg(0.0, 1.2, "云端第一段"),
+                _CloudSeg(1.3, 2.5, "云端第二段"),
+            ])
+
+    class _CloudOpenAI:
+        def __init__(self, **kwargs):
+            self.audio = types.SimpleNamespace(transcriptions=_CloudTranscriptions())
+
+        def close(self):
+            pass
+
+    real_openai = openai.OpenAI
+    openai.OpenAI = _CloudOpenAI
+    install_fake(fail_cuda=False)
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            wav = Path(td) / "cloud.wav"
+            wav.write_bytes(b"RIFF")
+            caps_cloud = Capabilities(
+                asr_provider="siliconflow",
+                asr_cloud_model="XingChenAGI/XingChenASR-V3.2-Ultra",
+                asr_cloud_key_env="TEST_ASR_KEY",
+            )
+            segs = Providers(caps_cloud).transcribe(wav, api_key="test-key",
+                                                     key_source="test")
+        check(segs == [{"start": 0.0, "end": 1.2, "text": "云端第一段"},
+                       {"start": 1.3, "end": 2.5, "text": "云端第二段"}],
+              f"云 ASR 分段与时间戳正确（{segs}）")
+        check(CALLS == [], "云 ASR 成功时不加载本地权重")
+    finally:
+        openai.OpenAI = real_openai
 
     print()
     if FAILS:

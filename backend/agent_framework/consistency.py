@@ -204,6 +204,61 @@ def skill_field_names(*, node_param_keys: Iterable[str] = (),
     return out
 
 
+def _name_variants(value: Any) -> set[str]:
+    name = str(value or "").strip()
+    if not name:
+        return set()
+    out = {name}
+    if name.endswith("_skill"):
+        out.add(name[:-6])
+    if ":" in name:
+        out.update(part for part in name.split(":", 1) if part)
+    return out
+
+
+def structured_non_tool_names(
+    *,
+    capabilities: Iterable[Any] = (),
+    workflows: Iterable[Any] = (),
+    routes: Iterable[Any] = (),
+    skill_names: Iterable[str] = (),
+) -> set[str]:
+    """Names already declared by structured registries and live skills.
+
+    These are product/contract identifiers, not callable tools. Keeping the
+    collection here prevents the startup audit from growing another manual
+    field-name blacklist.
+    """
+    out: set[str] = set()
+    for spec in capabilities:
+        out.update(str(name) for name in (getattr(spec, "outputs", ()) or ()))
+        aliases = getattr(spec, "aliases", {}) or {}
+        if isinstance(aliases, Mapping):
+            out.update(str(name) for name in aliases)
+            out.update(str(name) for name in aliases.values())
+    for workflow in workflows:
+        out |= _name_variants(getattr(workflow, "id", ""))
+        out |= _name_variants(getattr(workflow, "skill", ""))
+        for stage in getattr(workflow, "stages", ()) or ():
+            out |= _name_variants(getattr(stage, "id", ""))
+            out |= _name_variants(getattr(stage, "section", ""))
+            out.update(
+                str(name)
+                for name in (getattr(stage, "produces", ()) or ())
+            )
+            gate = getattr(stage, "gate", {}) or {}
+            if isinstance(gate, Mapping):
+                out.update(str(name) for name in gate)
+                out.update(str(name) for name in gate.values())
+    for route in routes:
+        out |= _name_variants(getattr(route, "id", ""))
+        out |= _name_variants(getattr(route, "intent", ""))
+        out |= _name_variants(getattr(route, "workflow", ""))
+    for name in skill_names:
+        out |= _name_variants(name)
+    return {name for name in out if name}
+
+
 def _looks_like_non_tool(token: str, param_keys: Iterable[str]) -> bool:
     if token in _SKILL_NOT_TOOLS:
         return True

@@ -40,6 +40,15 @@ PINNABLE_KEYS: tuple[str, ...] = ("caption_style", "highlight_style", "highlight
 #: 那几张标签表），而这里认错的后果是收下一条渲不出来的颜色。漂了由
 #: ``tests/test_motion_prefs.py`` 拦下。
 _COLOR_RE = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
+_SELECTION_REFERENCE_RE = re.compile(
+    r"(?:我?选了(?:一个|这个)?文字|"
+    r"(?:就|要|按|用|改成|换成)这个文字|"
+    r"这个文字样式|这一档文字|"
+    r"^(?:ok|好的|行|可以)[，,\s]*(?:把)?字幕(?:样式)?[^\n]{0,12}"
+    r"(?:更改|改了|改一下|换|应用)|"
+    r"字幕样式[^\n]{0,8}(?:改|换|应用))",
+    re.I,
+)
 
 
 def _expand_color(color: str) -> str:
@@ -141,6 +150,78 @@ def summarise(prefs: Any, *, labels: Mapping[str, Mapping[str, str]] | None = No
         got = (labels.get(key) or {}).get(value) or value
         out.append(f"{key} {got}")
     return out
+
+
+def prompt_context(
+    prefs: Any, *,
+    labels: Mapping[str, Mapping[str, str]] | None = None,
+) -> str:
+    """Render saved text-library selections as hidden model context.
+
+    The values are already pinned into motion tools, but the model also needs
+    to understand phrases such as "I selected this text". Without this context
+    it mistakes a style selection for missing subtitle copy and asks the user
+    to paste text that does not exist.
+    """
+    knobs = pinned_knobs(prefs)
+    if not knobs:
+        return ""
+    labels = labels or {}
+    rows: list[str] = []
+    for key, value in knobs.items():
+        label = str((labels.get(key) or {}).get(value) or "").strip()
+        rendered = f"{key}={value}"
+        if label:
+            rendered += f"（{label}）"
+        rows.append(f"- {rendered}")
+    return (
+        "<conversation_text_preferences>\n"
+        "用户在“文字库”里为当前对话保存了以下选择：\n"
+        + "\n".join(rows)
+        + "\n\n这些是字幕样式、高亮或声音设置，不是待替换的正文。"
+        "用户说“我选了一个文字 / 就用这个文字 / 改成这个文字”时，"
+        "指的就是上述选择；不要回答“没有收到具体内容”，"
+        "也不要要求用户粘贴一段并不存在的文章。"
+        "用户说“OK，把字幕改了 / 按这个字幕样式改”时，"
+        "是在确认使用上述样式，不要再次索要正文。"
+        "如果当前产物只能通过重渲来应用样式，就明确说明需要重渲，"
+        "不要把这句确认误解成缺少文案。"
+        "只有用户明确要修改字幕文案时，才向其索要新的文字内容。\n"
+        "</conversation_text_preferences>"
+    )
+
+
+def expand_selection_reference(
+    message: str,
+    prefs: Any, *,
+    labels: Mapping[str, Mapping[str, str]] | None = None,
+) -> str:
+    """Put saved selections next to ambiguous user references.
+
+    A system section is not enough when a large capability catalog precedes it:
+    the model can still read "this text" as missing subtitle copy. For phrases
+    that clearly reference the text-library selection, repeat the selection in
+    the current user turn so the reference is resolved before generation.
+    """
+    text = str(message or "")
+    if not text or not _SELECTION_REFERENCE_RE.search(text):
+        return text
+    context = prompt_context(prefs, labels=labels)
+    if not context:
+        return text
+    return (
+        text
+        + "\n\n"
+        + context.replace(
+            "<conversation_text_preferences>",
+            "<resolved_text_preference_reference>",
+            1,
+        ).replace(
+            "</conversation_text_preferences>",
+            "</resolved_text_preference_reference>",
+            1,
+        )
+    )
 
 
 def pref_keys_from_contract(library: Any) -> tuple[list[str], dict[str, dict[str, Any]]]:

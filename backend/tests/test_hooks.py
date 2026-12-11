@@ -23,6 +23,10 @@ from agent_framework.hooks import (
     LoggingHook,
     MetricsHook,
     ToolTraceHook,
+    VideoProgressHook,
+    _current_hook_ctx,
+    _current_hooks,
+    emit_video_progress,
 )
 from agent_framework.llm import ScriptedLLM
 from agent_framework.session import Session
@@ -220,6 +224,29 @@ async def main() -> None:
           f"帧上单独挂的 render 视图完整：{rr[0].get('render')}")
     check(ur[0].get("render") is None,
           "没有 render 块的工具：帧上 render=None，前端继续走原有的文本解析")
+
+    # ---- 9. 短视频进度：工具上下文 → CompositeHook → MQ 帧 ----
+    vmq = _CollectMq()
+    vctx = AgentHookContext(session=Session(user_id="u", conversation_id="video"))
+    vctx.extras["run_id"] = "r-video"
+    ctx_token = _current_hook_ctx.set(vctx)
+    hooks_token = _current_hooks.set(CompositeHook([VideoProgressHook(vmq)]))
+    try:
+        await emit_video_progress(
+            stage="scenes", done=3, total=4, message="正在写第 4 镜")
+        await emit_video_progress(
+            stage="render_failed", message="编码器退出")
+    finally:
+        _current_hooks.reset(hooks_token)
+        _current_hook_ctx.reset(ctx_token)
+    progress = [f for f in vmq.frames if f["type"] == "video_progress"]
+    check(len(progress) == 2 and progress[0]["run_id"] == "r-video"
+          and progress[0]["done"] == 3 and progress[0]["total"] == 4,
+          f"阶段进度经 CompositeHook 回投且保留计数：{progress}")
+    check(progress[0]["percent"] == 57
+          and progress[1]["failed"] is True
+          and progress[1]["message"] == "编码器退出",
+          "阶段百分比落在全局区间内，失败帧带明确终态")
 
     print(f"\n通过 {_checks - _fails}/{_checks}" + ("" if _fails == 0 else f"，失败 {_fails}"))
     sys.exit(1 if _fails else 0)

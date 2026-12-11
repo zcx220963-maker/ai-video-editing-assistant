@@ -6,7 +6,7 @@
    尤其不能把「两点需要你知道的偏差」这种**告知**误判成提问；
 ② 集成：模型第一轮把问题写在正文里 → 循环**打回**并喂一条「用 ask_user 重问」的核对；
 ③ 打回后模型改用 ask_user → 本轮挂起、发出一条带 ask 的审批帧（前端据此弹窗）；
-④ 打回预算用尽仍在提问 → 如实交付，但末尾附一句「这句本该是个弹窗」。
+④ 打回预算用尽仍在提问 → 如实交付模型回答，不追加内部核对说明。
 
 运行：  python tests/test_ask_gate.py
 """
@@ -22,10 +22,13 @@ from typing import Any
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
 
-from agent_framework.agent import AgentConfig, AgentOnceRun, _APPROVAL_PAUSE_ANSWER  # noqa: E402
-from agent_framework.ask_gate import (  # noqa: E402
-    NO_POPUP_NOTE, looks_like_asking_user, looks_like_plan_invite,
+from agent_framework.agent import (  # noqa: E402
+    AgentConfig,
+    AgentOnceRun,
+    _APPROVAL_PAUSE_ANSWER,
+    _asked_question_text,
 )
+from agent_framework.ask_gate import looks_like_asking_user, looks_like_plan_invite  # noqa: E402
 from agent_framework.ask_user import AskUserTool  # noqa: E402
 from agent_framework.checkpoint import (  # noqa: E402
     CheckpointManager, STATUS_AWAITING_APPROVAL,
@@ -98,6 +101,9 @@ def case_detector() -> None:
     # 同一类将来小句也不能被「方案写成正文要用户回复」那道判据误伤
     for text in ["计划卡在上面，你确认后我就开工。", "你点选确认后我再开始跑剪辑。"]:
         check(not looks_like_plan_invite(text), f"不拦（方案邀请）：{text[:26]}…")
+    check(not looks_like_plan_invite(
+        "比如「做一条讲老式打字机的 60 秒片子，要暗房那种质感」，我会自己挑流程。"),
+        "不把『打字机』误判成要求用户打字确认方案")
     check(looks_like_plan_invite("确认这个方案就回复我，我立刻开始跑。"),
           "拦（方案邀请）：仍是索取打字，没被中和规则放过")
 
@@ -148,8 +154,8 @@ async def case_prose_question_is_bounced() -> None:
         await storage.close()
 
 
-async def case_budget_exhausted_appends_note() -> None:
-    print("\n=== ④ 打回用尽仍在提问 → 如实交付 + 附「本该是弹窗」的核对 ===")
+async def case_budget_exhausted_has_no_internal_note() -> None:
+    print("\n=== ④ 打回用尽仍在提问 → 只交付模型回答，不追加内部核对 ===")
     storage = build_storage("memory")
     await storage.start()
     try:
@@ -167,9 +173,10 @@ async def case_budget_exhausted_appends_note() -> None:
         )
         sess = Session(user_id="u", conversation_id="c_ask_note")
         out = await runner.run(sess, "剪一条", run_id="run-note")
-        check(NO_POPUP_NOTE.strip() in out, "④ 末尾补上了兜底核对")
-        check("本来就该是弹窗" in NO_POPUP_NOTE or "本该" in NO_POPUP_NOTE,
-              "④ 兜底核对说明这句本该是弹窗")
+        check(out == "麻烦你把视频链接发我。",
+              f"④ 原样交付模型回答：{out}")
+        check("服务端核对" not in out and "选项卡弹窗" not in out,
+              "④ 不向用户暴露内部核对说明")
     finally:
         await storage.close()
 
@@ -190,7 +197,7 @@ async def case_flag_off() -> None:
         sess = Session(user_id="u", conversation_id="c_ask_off")
         out = await runner.run(sess, "剪一条", run_id="run-off")
         check(out == "请你选一个时长，我再继续。", f"⑤ 原样交付：{out}")
-        check(NO_POPUP_NOTE.strip() not in out, "⑤ 没有多余的兜底核对")
+        check("服务端核对" not in out, "⑤ 没有内部核对说明")
     finally:
         await storage.close()
 
@@ -241,9 +248,23 @@ async def case_plan_must_be_card() -> None:
 
 
 async def main() -> int:
+    fallback = _asked_question_text({
+        "title": "你想做哪种形式？",
+        "options": [
+            {"label": "颁奖盘点", "description": "快节奏玩梗"},
+            {"label": "知识科普"},
+        ],
+        "allow_custom": True,
+    })
+    check(
+        "你想做哪种形式？" in fallback
+        and "1. 颁奖盘点：快节奏玩梗" in fallback
+        and "系统无法持久化" not in fallback,
+        "read-only clarification without checkpoint renders the question normally",
+    )
     case_detector()
     await case_prose_question_is_bounced()
-    await case_budget_exhausted_appends_note()
+    await case_budget_exhausted_has_no_internal_note()
     await case_flag_off()
     await case_plan_must_be_card()
     print("\n" + ("全部通过" if not _fails else f"有 {_fails} 项未通过"), flush=True)

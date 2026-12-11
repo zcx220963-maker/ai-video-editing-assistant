@@ -286,6 +286,18 @@ async def main() -> None:
     check('@app.post("/runs/{run_id}/cancel")' in server, "服务端有停止端点")
     check('"type": "cancelled"' in server, "停止端点回投 cancelled 帧（按钮立刻变「正在停」）")
     check("cancel_mod.request(run_id)" in server, "停止端点是带外立标记，不投 MQ")
+    check("status == STATUS_AWAITING_APPROVAL" in server
+          and "已取消等待确认" in server,
+          "等待确认的 run 也能由停止端点直接取消，不会永久阻塞新消息")
+    consumer = src("backend/agent_framework/consumer.py") or src("agent_framework/consumer.py") or ""
+    check("APPROVAL_STALE_SEC" in consumer
+          and "ap_cp = None" in consumer
+          and "messages=ap_cp.messages" in consumer,
+          "新消息会先解除超过时限的旧 approval，再继续正常处理")
+    runner_src = src("backend/run_server.py") or src("run_server.py") or ""
+    check("sweep_stale_approvals" in runner_src
+          and "APPROVAL_STALE_SEC" in runner_src,
+          "服务启动时清扫跨重启遗留的过期审批等待")
 
     agent = src("backend/agent_framework/agent.py") or src("agent_framework/agent.py") or ""
     check(agent.count("cancel_mod.is_cancelled") >= 3,
@@ -301,6 +313,9 @@ async def main() -> None:
     else:
         check('class="send stop"' in vue, "任务在跑时那颗按钮是「停止」")
         check("async function stopRun()" in vue, "前端有 stopRun()")
+        check("async function qCancelApproval()" in vue
+              and "取消等待任务" in vue,
+              "审批卡有真实取消入口，关闭不会只清前端")
         check('p.type === "cancelled"' in vue, "前端认得 cancelled 帧")
         check("offerResumeIfInterrupted" in vue and '"cancelled"' in vue,
               "停完能直接续跑（续跑气泡认 cancelled）")

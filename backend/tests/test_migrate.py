@@ -37,7 +37,12 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
 
 from agent_framework.storage import build_storage
+from _legacy_support import skip_if_missing
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+skip_if_missing(
+    [Path(__file__).resolve().parent.parent / "scripts" / "run_migrate.py"],
+    reason="legacy migration script not present",
+)
 from run_migrate import Migrator
 
 TABLES = ("users", "conversations", "messages", "materials", "artifacts",

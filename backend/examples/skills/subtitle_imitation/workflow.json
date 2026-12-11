@@ -1,0 +1,43 @@
+{
+  "name": "subtitle_imitation_skill",
+  "version": 1,
+  "workflows": {
+    "subtitle_imitation": {
+      "description": "读取画面与高光上下文，按参考文风生成脚本",
+      "inputs": ["highlight_result"],
+      "outputs": ["script_result"],
+      "stages": [
+        {
+          "id": "context",
+          "section": "subtitle-imitation",
+          "capabilities": [
+            "storyline.read_node_history",
+            "storyline.split_shots",
+            "storyline.filter_clips",
+            "storyline.group_clips",
+            "storyline.understand_clips"
+          ],
+          "requires": ["highlight_result"],
+          "produces": ["clip_context"],
+          "artifact_map": {"clip_context": "output.groups"},
+          "completion_when": {"output.groups": "__nonempty_list__"},
+          "completion": {"capability": "storyline.group_clips"}
+        },
+        {
+          "id": "generate_script",
+          "section": "subtitle-imitation",
+          "capabilities": [
+            "storyline.read_node_history",
+            "storyline.script_template_rec",
+            "storyline.generate_script"
+          ],
+          "requires": ["clip_context"],
+          "produces": ["script_result"],
+          "artifact_map": {"script_result": "output.group_scripts"},
+          "completion_when": {"output.group_scripts": "__nonempty_list__"},
+          "completion": {"capability": "storyline.generate_script"}
+        }
+      ]
+    }
+  }
+}

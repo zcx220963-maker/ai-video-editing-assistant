@@ -36,6 +36,12 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
 
 from open_storyline.motion import code_spec as cs  # noqa: E402
+from _legacy_support import skip_if_missing
+
+skip_if_missing(
+    [_HERE.parents[1] / "examples/retired/motion_explainer/SKILL.md"],
+    reason="retired motion_explainer skill",
+)
 
 _fails = 0
 _checks = 0

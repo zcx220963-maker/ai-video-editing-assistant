@@ -2,6 +2,7 @@
 # .env 里有真实的 PG 密码与 MinIO secret key。曾经差点被提交——先排除再 add。
 .env
 .env.local
+.env.eval
 .env.*.local
 # 历史遗留：明文 token（见审计报告）
 .runtime/legacy-credentials.txt

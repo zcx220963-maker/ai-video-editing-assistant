@@ -34,11 +34,16 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
 
 from open_storyline.motion import code_spec as cs          # noqa: E402
+from _legacy_support import skip_if_missing
 
 _fails = 0
 _checks = 0
 
 SCRIPT = _BACKEND / "scripts" / "calibrate_derived_sim.py"
+skip_if_missing(
+    [SCRIPT],
+    reason="derived-similarity calibration script not present",
+)
 
 
 def check(cond: bool, label: str) -> None:

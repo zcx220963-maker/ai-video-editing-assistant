@@ -33,6 +33,13 @@ for _p in (_HERE.parents[1], _REPO / "backend", _REPO, _REPO / "scripts"):
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
 
+from _legacy_support import skip_if_missing
+
+skip_if_missing(
+    [_REPO / "scripts" / "image_parity.py"],
+    reason="image parity tooling not present",
+)
+
 from image_parity import (Plan, is_ignored, load_ignore,  # noqa: E402
                           parse_stages, plan)
 

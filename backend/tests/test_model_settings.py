@@ -52,6 +52,7 @@ PG_KEY = "sk-from-app-secrets-PG0001"
 ENV_KEY = "sk-from-environment-ENV0002"
 FALLBACK_KEY = "sk-from-fallback-slot-F0003"
 OTHER_KEY = "sk-another-user-key-OTHER04"
+VLM_KEY = "sk-vlm-dedicated-key-VLM0005"
 
 _checks = 0
 _fails = 0
@@ -64,7 +65,8 @@ def clear_env_keys() -> dict[str, str | None]:
     凡是判「环境变量没配时落到哪一层」的用例都必须一起 pop 掉——只 pop 首选那把，
     机器上残留的别名会让判据看环境脸色（改之前不存在这个问题，因为只认一个名字）。
     """
-    return {n: os.environ.pop(n, None) for n in SEC.ENV_KEY_NAMES}
+    names = (*SEC.ENV_KEY_NAMES, "DEEPSEEK_VL_API_KEY")
+    return {n: os.environ.pop(n, None) for n in names}
 
 
 def restore_env_keys(saved: dict[str, str | None]) -> None:
@@ -230,6 +232,7 @@ def case_env_alias_names() -> None:
 
 def case_hot_reload_and_ttl() -> None:
     """保存即生效：本进程靠 invalidate 立刻看到，另一进程靠 TTL 到期后重读。"""
+    saved_env = clear_env_keys()
     st = CountingStorage(fresh_storage())
     run(st.inner.users.provision("u-a"))
     run(st.secrets.put("u-a", SEC.API_KEY_NAME, PG_KEY))
@@ -251,6 +254,7 @@ def case_hot_reload_and_ttl() -> None:
             check(run(SEC.resolve_api_key())[0] == "", "别人的身份拿不到 u-a 的密钥")
     finally:
         SEC.unbind_storage()
+        restore_env_keys(saved_env)
 
 
 def case_start_binds_storage() -> None:
@@ -306,13 +310,13 @@ class Resp:
 
 
 def case_llm_uses_pg_key() -> None:
+    saved_env: dict[str, str | None] = clear_env_keys()
     st = fresh_storage()
     run(st.users.provision("u-a"))
     run(st.secrets.put("u-a", SEC.API_KEY_NAME, PG_KEY))
     SEC.bind_storage(st)
     sink: list = []
     saved_parse = OpenAICompatClient.__dict__["_parse"]
-    saved_env: dict[str, str | None] = {}
     OpenAICompatClient._parse = staticmethod(lambda _r: Resp())
     try:
         c = OpenAICompatClient(api_key=FALLBACK_KEY, client=FakeClient(FALLBACK_KEY, sink))
@@ -324,7 +328,6 @@ def case_llm_uses_pg_key() -> None:
         with use_identity("u-none", "c-1"):
             used = run(c._resolve_request())[0]
         check(used.api_key == FALLBACK_KEY, "没配置时原样复用实例 key，不多做一次 with_options")
-        saved_env = clear_env_keys()
         bare = OpenAICompatClient(api_key="", client=FakeClient("", sink))
         bare.api_key = ""                    # 构造期会被回落位补齐；这里模拟回落位本身为空
         bare._injected = False
@@ -586,6 +589,7 @@ def case_search_settings() -> None:
     SEC.bind_storage(st)
     app, _agent = make_app(st)
     orig_keyed, orig_auto = SRV.keyed_provider, SRV.auto_provider
+    orig_ds = SRV.deepseek_auto_key
     try:
         with TestClient(app) as client:
             uid, hdr = register(client)
@@ -655,6 +659,17 @@ def case_search_settings() -> None:
             check(ta["ok"] is True and ta["provider"] == "auto",
                   f"没配后端时自检查的是回落链这一路：{ta.get('backend')}")
 
+            async def _fake_ds_key(user_id: str = "") -> str:
+                return "sk-deepseek-test"
+            SRV.deepseek_auto_key = _fake_ds_key
+            SRV.keyed_provider = lambda name, key, base: (
+                (lambda q, n: [FakeRow("DeepSeek 样例")]), "")
+            td = client.post("/settings/search/test", headers=hdr, json={}).json()
+            check(td["ok"] is True and td["provider"] == "deepseek"
+                  and "DeepSeek 官方检索" in td.get("backend", ""),
+                  f"自检与真实工具同路：模型走 DeepSeek 时检查官方 Search：{td}")
+            SRV.deepseek_auto_key = orig_ds
+
             # 「链跑完了却一条都没留下」(None, 说明) 与「后端真回 0 条」是两回事：
             # 前者在工具那头回 Error，这里若还报 ok:true「后端有响应」，用户在设置页
             # 看到的和他刚拿到的失败回执就是互相打脸的。
@@ -678,6 +693,7 @@ def case_search_settings() -> None:
                   f"带 key 那一路交回 (None, 说明) 同样按失败转达：{tk['message']}")
     finally:
         SRV.keyed_provider, SRV.auto_provider = orig_keyed, orig_auto
+        SRV.deepseek_auto_key = orig_ds
         restore_env_quota_search(saved_q)
         restore_env_keys(saved)
         SEC.unbind_storage()
@@ -784,6 +800,11 @@ def case_storyline_resolves_pg_key() -> None:
         with use_identity("u-a", "c-1"):
             key, src = run(prov.resolve_key())
         check(key == PG_KEY and src == SEC.SOURCE_PG, "节点 await resolve_key 拿到前端配置")
+        run(st.secrets.put("u-a", SEC.VLM_API_KEY_NAME, VLM_KEY))
+        with use_identity("u-a", "c-1"):
+            key, src = run(prov.resolve_key())
+        check(key == VLM_KEY and src == SEC.SOURCE_PG,
+              "VLM 专用 Key 优先于主模型 Key")
         key, src = run(prov.resolve_key("u-none"))
         check(key == get_default_llm().api_key and src == SEC.SOURCE_FALLBACK,
               "该身份没配时落到主 LLM 的 key（一个 key 用到底）")

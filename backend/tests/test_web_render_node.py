@@ -306,8 +306,8 @@ def part4_container_flags() -> None:
     web_nodes._run = spy
     try:
         with tempfile.TemporaryDirectory() as td:
-            web_nodes._chrome_frame("chromium", "file:///x.html", 500,
-                                    Path(td) / "f%04d.png", 1920, 1080)
+            web_nodes._chrome_cli_frame("chromium", "file:///x.html", 500,
+                                        Path(td) / "f%04d.png", 1920, 1080)
     finally:
         web_nodes._run = real
     check(bool(seen), "截图命令确实发出去了")
@@ -315,6 +315,8 @@ def part4_container_flags() -> None:
         missing = [f for f in flags if f not in seen[0]]
         check(not missing, f"截图命令带上容器豁免参数（缺：{missing or '无'}）")
         check("--headless=new" in seen[0], "新 headless 优先")
+        profiles = [a for a in seen[0] if a.startswith("--user-data-dir=")]
+        check(bool(profiles), "★ 使用独立浏览器 profile，避免被桌面 Edge/Chrome 接管")
 
     # 退出码 0 但没落盘：不能当成功返回，否则几分钟后 ffmpeg 才炸，且报不出时刻
     landed: list[list[str]] = []
@@ -326,8 +328,8 @@ def part4_container_flags() -> None:
     try:
         with tempfile.TemporaryDirectory() as td:
             try:
-                web_nodes._chrome_frame("chromium", "file:///x.html", 500,
-                                        Path(td) / "f%04d.png", 1920, 1080)
+                web_nodes._chrome_cli_frame("chromium", "file:///x.html", 500,
+                                            Path(td) / "f%04d.png", 1920, 1080)
                 ok, err = False, "没抛错，静默当截到了"
             except web_nodes.MediaError as e:
                 ok, err = True, str(e)
@@ -335,6 +337,29 @@ def part4_container_flags() -> None:
         web_nodes._run = real
     check(ok, f"PNG 没落盘时按失败收口（{err}）")
     check(len(landed) == 2, f"两种 headless 都试过才认输（实发 {len(landed)} 次）")
+
+    # Playwright 主路：只写文件即可证明它先于 CLI 被调用；CLI 不应被碰。
+    calls = {"pw": 0, "cli": 0}
+    real_pw, real_cli = web_nodes._playwright_frame, web_nodes._chrome_cli_frame
+
+    def fake_pw(chrome, target, t_ms, png, w, h):  # noqa: ANN001
+        calls["pw"] += 1
+        png.write_bytes(b"\x89PNG playwright")
+
+    def fake_cli(chrome, target, t_ms, png, w, h):  # noqa: ANN001
+        calls["cli"] += 1
+
+    web_nodes._playwright_frame = fake_pw
+    web_nodes._chrome_cli_frame = fake_cli
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            web_nodes._chrome_frame("chromium", "file:///x.html", 500,
+                                    Path(td) / "pw.png", 1920, 1080)
+    finally:
+        web_nodes._playwright_frame = real_pw
+        web_nodes._chrome_cli_frame = real_cli
+    check(calls == {"pw": 1, "cli": 0},
+          "★ Playwright 是主路，成功时不触碰命令行兜底")
 
 
 async def main() -> None:

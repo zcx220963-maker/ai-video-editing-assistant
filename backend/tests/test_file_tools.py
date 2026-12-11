@@ -95,7 +95,8 @@ async def main() -> None:
         r = await reg.execute("edit_file", {"path": "a/hello.txt",
                                             "old_string": "LINE_TWO",
                                             "new_string": "LINE_TWO"})
-        check("未修改" in r and "完全相同" in r and "plan_motion" in r,
+        check("未修改" in r and "完全相同" in r
+              and "make_short_video" in r and "render_short_film" in r,
               f"old == new → 明说没有变化并指向交付路径: {r}")
         check(Path(tmp, "a/hello.txt").read_text(encoding="utf-8") == before,
               "old == new 没有写盘")

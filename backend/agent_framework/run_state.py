@@ -81,6 +81,35 @@ class RunState:
     # 本轮 think / tool call 片段（QA .jsonl 与 assistant 行的 qa 字段用）。
     # 挂起那半截也要进最后那条 assistant 行，否则历史里只剩续跑之后的片段。
     qa_parts: list[dict[str, Any]] = field(default_factory=list)
+    # 已经成功交付一次性任务的工具。存在时必须关闭工具面，只允许模型收尾；
+    # 否则模型会在成片已经返回 media_url 后再次调用重渲/重做工具。
+    terminal_tool: dict[str, Any] | None = None
+    # Route Skills：当前 run 绑定的路由、工作流和阶段。
+    # 这些字段跨挂起保留，续跑时据此恢复当前阶段的工具面与 Skill 章节。
+    route_id: str = ""
+    workflow_id: str = ""
+    workflow_version: int = 0
+    registry_snapshot: str = ""
+    stage_id: str = ""
+    completed_stages: list[str] = field(default_factory=list)
+    stage_outputs: dict[str, Any] = field(default_factory=dict)
+    stage_records: dict[str, dict[str, Any]] = field(default_factory=dict)
+    gateway_artifacts: dict[str, dict[str, Any]] = field(default_factory=dict)
+    gateway_idempotency: dict[str, dict[str, Any]] = field(default_factory=dict)
+    gateway_receipts: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # Ordered multi-Skill routing. Only the current Skill/Stage is executable;
+    # this state preserves the selected sequence, handoff artifacts, and the
+    # per-Skill Stage snapshots across every checkpoint boundary.
+    skill_sequence: list[dict[str, Any]] = field(default_factory=list)
+    skill_index: int = 0
+    skill_states: dict[str, dict[str, Any]] = field(default_factory=dict)
+    completed_skills: list[str] = field(default_factory=list)
+    handoff_artifacts: dict[str, Any] = field(default_factory=dict)
+    current_skill: str = ""
+    current_workflow: str = ""
+    current_skill_stage: str = ""
+    skill_selection_confidence: float = 0.0
+    skill_selection_reason: str = ""
     # 花费账（2026-10-17，元）：这条 run 到目前为止花了多少（主循环 + 节点里的模型调用），
     # 与本条**当前**的预算上限。必须跨挂起：撞了上限停下、用户点续跑，账得接着记——
     # 归零的话续跑等于把上限清空，正是「续跑一路往后延、两条 run 烧了十块钱」那个形状。
@@ -110,6 +139,53 @@ class RunState:
             "plan_audit": (dict(self.plan_audit)
                            if isinstance(self.plan_audit, Mapping) else None),
             "qa_parts": [dict(p) for p in self.qa_parts],
+            "terminal_tool": (dict(self.terminal_tool)
+                              if isinstance(self.terminal_tool, Mapping) else None),
+            "route_id": self.route_id,
+            "workflow_id": self.workflow_id,
+            "workflow_version": int(self.workflow_version),
+            "registry_snapshot": self.registry_snapshot,
+            "stage_id": self.stage_id,
+            "completed_stages": list(self.completed_stages),
+            "stage_outputs": dict(self.stage_outputs),
+            "stage_records": {
+                str(stage): dict(values or {})
+                for stage, values in (self.stage_records or {}).items()
+                if isinstance(values, Mapping)
+            },
+            "gateway_artifacts": {
+                str(key): dict(value or {})
+                for key, value in (self.gateway_artifacts or {}).items()
+                if isinstance(value, Mapping)
+            },
+            "gateway_idempotency": {
+                str(key): dict(value or {})
+                for key, value in (self.gateway_idempotency or {}).items()
+                if isinstance(value, Mapping)
+            },
+            "gateway_receipts": {
+                str(key): dict(value or {})
+                for key, value in (self.gateway_receipts or {}).items()
+                if isinstance(value, Mapping)
+            },
+            "skill_sequence": [
+                dict(row) for row in self.skill_sequence
+                if isinstance(row, Mapping)
+            ],
+            "skill_index": int(self.skill_index),
+            "skill_states": {
+                str(skill): dict(state or {})
+                for skill, state in (self.skill_states or {}).items()
+                if isinstance(state, Mapping)
+            },
+            "completed_skills": list(self.completed_skills),
+            "handoff_artifacts": dict(self.handoff_artifacts),
+            "current_skill": self.current_skill,
+            "current_workflow": self.current_workflow,
+            "current_skill_stage": self.current_skill_stage,
+            "skill_selection_confidence": float(
+                self.skill_selection_confidence),
+            "skill_selection_reason": self.skill_selection_reason,
             "spent_yuan": float(self.spent_yuan),
             "budget_yuan": float(self.budget_yuan),
             "stall_floor": int(self.stall_floor),
@@ -134,6 +210,76 @@ class RunState:
             plan_audit=(dict(d["plan_audit"])
                         if isinstance(d.get("plan_audit"), Mapping) else None),
             qa_parts=[dict(p) for p in (d.get("qa_parts") or []) if isinstance(p, Mapping)],
+            terminal_tool=(dict(d["terminal_tool"])
+                           if isinstance(d.get("terminal_tool"), Mapping) else None),
+            route_id=str(d.get("route_id") or ""),
+            workflow_id=str(d.get("workflow_id") or ""),
+            workflow_version=int(_as_float(d.get("workflow_version"))),
+            registry_snapshot=str(d.get("registry_snapshot") or ""),
+            stage_id=str(d.get("stage_id") or ""),
+            completed_stages=[str(x) for x in (d.get("completed_stages") or [])],
+            stage_outputs=(dict(d.get("stage_outputs") or {})
+                           if isinstance(d.get("stage_outputs"), Mapping) else {}),
+            stage_records=(
+                {
+                    str(stage): dict(values or {})
+                    for stage, values in (d.get("stage_records") or {}).items()
+                    if isinstance(values, Mapping)
+                }
+                if isinstance(d.get("stage_records"), Mapping) else {}
+            ),
+            gateway_artifacts=(
+                {
+                    str(key): dict(value or {})
+                    for key, value in (d.get("gateway_artifacts") or {}).items()
+                    if isinstance(value, Mapping)
+                }
+                if isinstance(d.get("gateway_artifacts"), Mapping) else {}
+            ),
+            gateway_idempotency=(
+                {
+                    str(key): dict(value or {})
+                    for key, value in (d.get("gateway_idempotency") or {}).items()
+                    if isinstance(value, Mapping)
+                }
+                if isinstance(d.get("gateway_idempotency"), Mapping) else {}
+            ),
+            gateway_receipts=(
+                {
+                    str(key): dict(value or {})
+                    for key, value in (d.get("gateway_receipts") or {}).items()
+                    if isinstance(value, Mapping)
+                }
+                if isinstance(d.get("gateway_receipts"), Mapping) else {}
+            ),
+            skill_sequence=[
+                dict(row) for row in (d.get("skill_sequence") or [])
+                if isinstance(row, Mapping)
+            ],
+            skill_index=int(_as_float(d.get("skill_index"))),
+            skill_states=(
+                {
+                    str(skill): dict(state or {})
+                    for skill, state in (d.get("skill_states") or {}).items()
+                    if isinstance(state, Mapping)
+                }
+                if isinstance(d.get("skill_states"), Mapping) else {}
+            ),
+            completed_skills=[
+                str(skill) for skill in (d.get("completed_skills") or [])
+                if str(skill).strip()
+            ],
+            handoff_artifacts=(
+                dict(d.get("handoff_artifacts") or {})
+                if isinstance(d.get("handoff_artifacts"), Mapping) else {}
+            ),
+            current_skill=str(d.get("current_skill") or ""),
+            current_workflow=str(d.get("current_workflow") or ""),
+            current_skill_stage=str(d.get("current_skill_stage") or ""),
+            skill_selection_confidence=_as_float(
+                d.get("skill_selection_confidence")),
+            skill_selection_reason=str(
+                d.get("skill_selection_reason") or ""),
             spent_yuan=_as_float(d.get("spent_yuan")),
             budget_yuan=_as_float(d.get("budget_yuan")),
             stall_floor=int(_as_float(d.get("stall_floor"))),
@@ -194,6 +340,8 @@ class RunState:
             keep["render_gate_asked"] = list(state.render_gate_asked)
         if state.go_straight:
             keep["go_straight"] = True
+        if isinstance(state.terminal_tool, Mapping):
+            keep["terminal_tool"] = dict(state.terminal_tool)
         if keep:
             plan[STATE_FIELD] = keep
         else:

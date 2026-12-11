@@ -40,6 +40,9 @@ from agent_framework.llm import ScriptedLLM  # noqa: E402
 from agent_framework.session import Session  # noqa: E402
 from agent_framework.storage import build_storage  # noqa: E402
 from agent_framework.tool import Tool, ToolError, ToolRegistry, is_tool_error  # noqa: E402
+from _legacy_support import skip
+
+skip("legacy render confirmation policy was replaced by the no-extra-confirmation product policy")
 
 _fails = 0
 _checks = 0

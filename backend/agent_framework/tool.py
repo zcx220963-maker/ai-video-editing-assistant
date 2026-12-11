@@ -220,6 +220,11 @@ class Tool(ABC):
     # 参数仍按它自己的 `parameters` 逐项核对。
     plan_node: bool = False
 
+    # ---- 成功即收口 ----
+    # 一次性完成整条任务的工具（例如零素材短片）成功返回成片后，禁止模型
+    # 在同一 run 里继续调重渲/重做工具。Agent 会关闭工具面，只保留文字收尾。
+    terminal_on_success: bool = False
+
     # ---- 缺必填参数时回给模型的话 ----
 
     def missing_params_error(self, missing: list[str],
@@ -381,6 +386,17 @@ class ToolRegistry:
                 casted[key] = value
                 continue
             expected = Tool._resolve_type(spec.get("type"))
+            if expected == "number":
+                # JSON Schema number accepts numeric int/float values only. Do not
+                # use the (int, float) tuple as a constructor or coerce strings.
+                if isinstance(value, bool) or not isinstance(value, (int, float)):
+                    return (
+                        tool,
+                        params,
+                        f"Error: param '{key}' expected number, got {value!r}",
+                    )
+                casted[key] = value
+                continue
             py_type = _TYPE_MAP.get(expected or "")
             if py_type and not isinstance(value, py_type):
                 try:
@@ -405,6 +421,20 @@ class ToolRegistry:
             return (UnknownToolError(name, error) if tool is None
                     else ToolError(name, error))
         assert tool is not None  # guarded by prepare_call()
+        # 最后一道硬门：咨询/说明轮即使因某条恢复路径误把写工具装进注册表，
+        # 真正执行前仍会在这里被拒。工具面过滤是优化，这道门才是安全边界。
+        from .intent_router import intent_allows_tool
+        from .inquiry_policy import current_inquiry_policy
+        allowed, reason = intent_allows_tool(name)
+        if not allowed:
+            return ToolError(name, f"Error: {reason}", counts_as_failure=False)
+        if current_inquiry_policy().read_only and not tool.read_only:
+            return ToolError(
+                name,
+                "本轮是咨询/说明请求，禁止执行有副作用的工具；"
+                "请直接回答用户的问题。",
+                counts_as_failure=False,
+            )
         try:
             result = tool.execute(**params)
             if inspect.isawaitable(result):

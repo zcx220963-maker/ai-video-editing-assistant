@@ -70,9 +70,16 @@ class ScriptedLLM:
     取完脚本后默认返回最后一步，保证循环可收敛。
     """
 
-    def __init__(self, steps: list[Any] | None = None, stream_chunk_size: int = 3) -> None:
+    def __init__(
+        self,
+        steps: list[Any] | None = None,
+        stream_chunk_size: int = 3,
+        *,
+        id_prefix: str = "call_",
+    ) -> None:
         self._steps = list(steps or [])
         self._i = 0
+        self.id_prefix = str(id_prefix or "call_")
         self.stream_chunk_size = max(1, stream_chunk_size)
         self.calls: list[list[Message]] = []  # 记录每次入参，便于测试断言
         #: 每次调用实际发给模型的工具 schema。测试用它验「熔断的工具不再出现」。
@@ -92,7 +99,9 @@ class ScriptedLLM:
             content = step[3] if len(step) > 3 else None
             return LLMResponse(
                 content=content,
-                tool_calls=[ToolCall(id=f"call_{self._i}", name=name, arguments=args)],
+                tool_calls=[ToolCall(
+                    id=f"{self.id_prefix}{self._i}",
+                    name=name, arguments=args)],
             )
         if kind == "answer":
             return LLMResponse(content=step[1])

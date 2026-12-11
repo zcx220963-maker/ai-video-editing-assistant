@@ -157,7 +157,9 @@ async def main() -> None:
 
     # ---- 写 tool_call / tool_result ----
     await mgr.record_tool_call("r1", call_id="c1", name="load_media", arguments={"a": 1})
-    await mgr.record_tool_result("r1", call_id="c1", name="load_media", status="ok")
+    await mgr.record_tool_result(
+        "r1", call_id="c1", name="load_media", status="ok",
+        result_ref='{"ok": true, "media_id": "m1"}')
     kinds = [e["kind"] for e in repo.entries]
     check(kinds == ["tool_call", "tool_result"], f"两类条目都写了（{kinds}）")
 
@@ -167,6 +169,9 @@ async def main() -> None:
     check(done == {"c1"}, f"只有带结果的算完成（{done}）")
     await mgr.record_tool_result("r1", call_id="c2", name="split_shots", status="error")
     check(await mgr.completed_calls("r1") == {"c1", "c2"}, "失败的也算「跑过了」，不再重放")
+    saved_results = await mgr.completed_tool_results("r1")
+    check(saved_results == {"c1": '{"ok": true, "media_id": "m1"}'},
+          f"逐调用检查点可取回最小结构化产出（{saved_results}）")
 
     # ---- rebuild 不会被对象 payload 带坏 ----
     entries = [

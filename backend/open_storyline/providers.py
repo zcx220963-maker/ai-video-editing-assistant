@@ -139,15 +139,23 @@ class Providers:
         return (key, "主 LLM 通道") if key else ("", "")
 
     async def resolve_key(self, user_id: str = "") -> tuple[str, str]:
-        """节点在 to_thread **之前** await 这个：前端「设置」→ 环境变量 → 主 LLM 回落位。
+        """节点在 to_thread **之前** await 这个：VLM 专用配置 → 主 LLM 回落位。
 
         app_secrets 只有异步句柄能读，而 vision() 是阻塞函数（跑在 to_thread 里），
         所以解析放在异步侧、把结果显式传进去——不为读一行库再引入同步 PG 驱动。
         """
-        from agent_framework.secrets import resolve_api_key
+        from agent_framework.secrets import resolve_vlm_key
 
         fallback, _ = self._fallback_key()
-        return await resolve_api_key(user_id, fallback=fallback)
+        return await resolve_vlm_key(
+            user_id, env_name=self.caps.vl_key_env, fallback=fallback)
+
+    async def resolve_asr_key(self, user_id: str = "") -> tuple[str, str]:
+        """Resolve a cloud ASR key without falling back to the main LLM key."""
+        from agent_framework.secrets import resolve_asr_key
+
+        return await resolve_asr_key(
+            user_id, env_name=self.caps.asr_cloud_key_env)
 
     def _resolve_vl_key(self) -> tuple[str, str]:
         """同步链的 key 解析（无 PG 层）：拿不到就抛，调用方走降级路径。
@@ -162,9 +170,62 @@ class Providers:
             f"未设置 {self.caps.vl_key_env}，主 LLM 也没有可用 key，前端「设置」未配置："
             "视觉理解走降级路径")
 
-    # ---- ASR（阻塞，首次加载模型较慢）----
-    def transcribe(self, wav: Path) -> list[dict[str, Any]]:
-        """→ [{"start","end","text"}…]；无音频/无模型时抛 ProviderError。"""
+    def _transcribe_cloud(self, wav: Path, *, api_key: str,
+                          key_source: str) -> list[dict[str, Any]]:
+        key = (api_key or os.environ.get(self.caps.asr_cloud_key_env, "")).strip()
+        if not key:
+            raise ProviderError(
+                f"云 ASR 未配置 Key（来源 {key_source or self.caps.asr_cloud_key_env}）")
+        try:
+            from openai import OpenAI
+        except ImportError as exc:
+            raise ProviderError(f"openai SDK 未安装: {exc}") from exc
+        client = OpenAI(
+            api_key=key,
+            base_url=self.caps.asr_cloud_base,
+            timeout=max(60.0, float(self.caps.provider_timeout_sec)),
+        )
+        try:
+            with Path(wav).open("rb") as audio:
+                result = client.audio.transcriptions.create(
+                    model=self.caps.asr_cloud_model,
+                    file=audio,
+                    language=self.caps.asr_cloud_language or None,
+                    response_format="verbose_json",
+                    timestamp_granularities=["segment"],
+                )
+        except Exception as exc:  # noqa: BLE001
+            raise ProviderError(
+                f"云 ASR 调用失败（key 来源 {key_source or '环境变量'}）: "
+                f"{type(exc).__name__}: {str(exc)[:200]}") from exc
+        finally:
+            try:
+                client.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+        raw = getattr(result, "segments", None)
+        if raw is None and isinstance(result, dict):
+            raw = result.get("segments")
+        if not raw:
+            raise ProviderError("云 ASR 没有返回分段时间戳，改用本地 ASR")
+        out: list[dict[str, Any]] = []
+        for segment in raw:
+            get = segment.get if isinstance(segment, dict) else lambda k, d=None: getattr(segment, k, d)
+            text = str(get("text", "") or "").strip()
+            if not text:
+                continue
+            out.append({
+                "start": round(float(get("start", 0.0) or 0.0), 3),
+                "end": round(float(get("end", 0.0) or 0.0), 3),
+                "text": text,
+            })
+        out = _filter_asr_hallucinations(out)
+        if not out:
+            raise ProviderError("云 ASR 返回空文本")
+        return out
+
+    def _transcribe_local(self, wav: Path) -> list[dict[str, Any]]:
         try:
             from faster_whisper import WhisperModel  # noqa: F401  只验依赖可用性
         except ImportError as e:
@@ -193,6 +254,27 @@ class Providers:
                 last = e
         raise ProviderError(
             f"ASR 失败（依次试过 {attempts}）: {last}") from last
+
+    # ---- ASR（节点在线程中调用，云端失败可回落本地）----
+    def transcribe(self, wav: Path, *, api_key: str = "",
+                   key_source: str = "") -> list[dict[str, Any]]:
+        """→ [{"start","end","text"}…]；云端与本地均失败时抛 ProviderError。"""
+        provider = str(self.caps.asr_provider or "local").strip().lower()
+        if provider in ("siliconflow", "cloud"):
+            try:
+                return self._transcribe_cloud(
+                    wav, api_key=api_key, key_source=key_source)
+            except ProviderError as cloud_error:
+                if not self.caps.asr_fallback_local:
+                    raise
+                try:
+                    return self._transcribe_local(wav)
+                except ProviderError as local_error:
+                    raise ProviderError(
+                        f"{cloud_error}；本地回落也失败: {local_error}") from local_error
+        if provider == "local":
+            return self._transcribe_local(wav)
+        raise ProviderError(f"未知 ASR provider={provider!r}")
 
     # ---- 文案 LLM（异步，复用主框架 DeepSeek 通道）----
     async def llm(self, messages: list[dict[str, str]]) -> str:

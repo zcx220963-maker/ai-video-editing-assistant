@@ -1,0 +1,45 @@
+{
+  "name": "default_editing_workflow_skill",
+  "version": 1,
+  "workflows": {
+    "default_editing": {
+      "description": "依据上游脚本组织时间线、渲染成片并核验渲染结果",
+      "inputs": ["script_result"],
+      "outputs": ["video_result", "verified_result"],
+      "stages": [
+        {
+          "id": "plan_timeline",
+          "section": "default-editing",
+          "capabilities": [
+            "storyline.read_node_history",
+            "storyline.plan_timeline"
+          ],
+          "requires": ["script_result"],
+          "produces": ["timeline_result"],
+          "artifact_map": {"timeline_result": "output.timeline"},
+          "completion_when": {"output.timeline.events": "__nonempty_list__"},
+          "completion": {"capability": "storyline.plan_timeline"}
+        },
+        {
+          "id": "render",
+          "section": "default-editing",
+          "capabilities": ["storyline.render_video"],
+          "requires": ["timeline_result"],
+          "produces": ["video_result"],
+          "artifact_map": {"video_result": "render"},
+          "completion": {"capability": "storyline.render_video"}
+        },
+        {
+          "id": "verify",
+          "section": "default-editing",
+          "capabilities": ["storyline.render_status"],
+          "requires": ["video_result"],
+          "produces": ["verified_result"],
+          "artifact_map": {"verified_result": "render"},
+          "completion_when": {"render.status": "done"},
+          "completion": {"capability": "storyline.render_status"}
+        }
+      ]
+    }
+  }
+}

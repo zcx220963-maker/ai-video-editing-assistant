@@ -1,4 +1,4 @@
-"""视觉理解 Provider 的 key 来源与预算离线验证：**一个 key 用到底**。
+"""视觉理解 Provider 的 key 来源与预算离线验证。
 
 运行：  python tests/test_vision_provider.py
 
@@ -23,7 +23,7 @@ import open_storyline.providers as P  # noqa: E402
 from open_storyline.providers import ProviderError  # noqa: E402
 from open_storyline.settings import Capabilities, Settings  # noqa: E402
 
-ENV = "OPENAI_API_KEY"
+ENV = "DEEPSEEK_VL_API_KEY"
 ENV_KEY = "sk-from-env-ENVVALUE123"
 LLM_KEY = "sk-from-mainllm-LLMVALUE456"
 
@@ -122,7 +122,7 @@ def case_falls_back_to_main_llm(tmp: Path) -> None:
     prov.vision(frames(tmp, 1), "描述这帧")
     _u, _p, headers, _t = gw.calls[0]
     check(headers["Authorization"] == f"Bearer {LLM_KEY}",
-          "env 未设时回退复用主 LLM 的同一个 key（一个 key 用到底）")
+          "VLM 专用 env 未设时回退复用主 LLM key")
 
 
 def case_no_key_anywhere(tmp: Path) -> None:
@@ -227,7 +227,7 @@ def case_vl_thinking_off(tmp: Path) -> None:
 
 def case_single_key_defaults() -> None:
     c = Capabilities()
-    check(c.vl_key_env == ENV, "默认 VL 与主 LLM 共用 OPENAI_API_KEY")
+    check(c.vl_key_env == ENV, "默认优先读取独立 DEEPSEEK_VL_API_KEY")
     check(c.vl_model == "deepseek-flash" and c.vl_base == "https://api.deepseek.com",
           "默认 VL 走 DeepSeek 同源端点")
     check(c.vl_max_tokens >= 1024, "默认预算够思考型模型出 content")

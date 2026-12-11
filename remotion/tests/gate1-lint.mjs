@@ -35,6 +35,20 @@ const Shot = () => {
 export default Shot;
 `;
 
+/** 红：自由标识符（真机 figurePath is not defined）。这种错误不能等浏览器
+ *  渲到最后一刻才暴露；no-undef 必须在打包前就拦下。 */
+const undefinedReference = `import React from 'react';
+import { AbsoluteFill, useCurrentFrame } from 'remotion';
+import { E } from '@dg/motion';
+const _t = E.linear(0);
+const Shot = () => {
+  const frame = useCurrentFrame();
+  const path = figurePath;
+  return <AbsoluteFill data-frame={frame} data-path={path} />;
+};
+export default Shot;
+`;
+
 const noExportAtAll = `import React from 'react';
 import { FilmLayout } from '@dg/film';
 const Shot = () => <FilmLayout><div>hi</div></FilmLayout>;
@@ -335,8 +349,9 @@ const bandDeclared = bandShot(SIL_IMPORT, SUBJECT, BAND.replace('/>', 'data-fron
 // 2026-10-23 真机：12 镜里 6 镜全卡在 band-over-subject 上，每镜重写 3 次仍红。
 // 查下来是**地面带被误判**——「最后画一条通栏黑块当地面」是剪影系最正当的画法，
 // 它盖住的只是地平线以下。这两个用例把「地面带必须绿」钉住，否则同一个误伤会再来一次。
-const groundBandShot = (yExpr) => `${BAND_HEAD}${SIL_IMPORT}const Shot = () => {
+const groundBandShot = (yExpr, setup = '') => `${BAND_HEAD}${SIL_IMPORT}const Shot = () => {
   const { width: W, height: H } = useVideoConfig();
+  ${setup}
   return (
     <AbsoluteFill>
       <svg width={W} height={H}>
@@ -351,7 +366,7 @@ export default Shot;
 /** 绿：地面带写在最后，y 是能认出来的下半部（真机那 6 镜的形状）。 */
 const bandGroundNum = groundBandShot('H * 0.84');
 /** 绿：同一个地面带，y 用变量名写的。 */
-const bandGroundIdent = groundBandShot('groundY');
+const bandGroundIdent = groundBandShot('groundY', 'const groundY = H * 0.84;');
 
 const R = 'dg/fields-declared-unused';
 const U = 'dg/fields-undeclared-read';
@@ -363,6 +378,8 @@ const cases = [
   ['起手模板（必须绿）', template, (e) => e.length === 0],
   ['违规样本（必须红，且逐条命中）', bad, null],
   ['自包含镜（不包母版，必须绿）', selfContained, (e) => e.length === 0],
+  ['镜头引用未定义变量（必须红 no-undef）', undefinedReference,
+    has('no-undef', 'figurePath')],
   // 契约（_CODE_DOC）教的是「顶层一个默认导出」，entry.tsx 也必须认这一种，
   // 否则模型照文档写出来的镜头会走到 Remotion 内部报「component 收到 undefined」
   ['只有 export default（契约教的写法，必须绿）', defaultOnly, (e) => e.length === 0],

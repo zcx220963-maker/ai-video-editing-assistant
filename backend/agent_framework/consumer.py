@@ -7,9 +7,11 @@ Agent 内部的 per-session 锁是同一语义的兜底。
 
 from __future__ import annotations
 
+import os
+import time
 from typing import Any
 
-from .agent import Agent
+from .agent import Agent, _pending_choice_from_message
 from .connection_manager import OUTBOUND_TOPIC
 # ``session_key`` = MQ 的分区 key = Agent 侧的会话键（同一 (user, conversation) 落到
 # 同一分区 → 同会话有序、异会话并行）。拼法只住在 ``identity.session_key`` 一处——
@@ -28,6 +30,8 @@ ENTRY_AUTO = "auto"
 ENTRY_PLAN = "plan"
 _ENTRIES = frozenset({ENTRY_AUTO, ENTRY_PLAN})
 CONSUMER_GROUP = "agent-workers"
+#: 等待确认多久后允许被新消息自动解除。默认 30 分钟；0 表示关闭自动过期。
+APPROVAL_STALE_SEC = float(os.environ.get("APPROVAL_STALE_SEC", "1800") or 0)
 
 
 def _same_intent(previous: str | None, incoming: str) -> bool:
@@ -172,6 +176,44 @@ class SessionConsumer:
                     # 同一句重发（点「继续」/刷新后重试）算续跑，换了内容就是新诉求。
                     runner = getattr(self.agent, 'runner', None)
                     cp_mgr = getattr(runner, 'checkpoint', None) if runner else None
+                    # 「3」这类回答是卡片选择，不是一条新诉求。必须在下面
+                    # “重新弹卡拦截”之前识别出来，并恢复卡片所属的旧 run。
+                    # 如果这里漏掉，Agent.handle 自己的选择识别永远到不了：
+                    # consumer 会先用 awaiting_approval 分支把消息挡回去，
+                    # 前端看到的是反复弹同一张卡，用户的数字回复被吞。
+                    pending_choice_cp = None
+                    if cp_mgr is not None:
+                        try:
+                            pending_choice_cp = (
+                                await cp_mgr.awaiting_approval_for_session(sid))
+                        except Exception:
+                            pending_choice_cp = None
+                    picked = (
+                        _pending_choice_from_message(pending_choice_cp, message)
+                        if pending_choice_cp is not None else None
+                    )
+                    if pending_choice_cp is not None and picked is not None:
+                        run_id = pending_choice_cp.run_id
+                        effective_run_id = pending_choice_cp.run_id
+                        if payload.get("run_id") != pending_choice_cp.run_id:
+                            await self.mq.publish(OUTBOUND_TOPIC, sid, {
+                                "type": "run_adopted", "session_id": sid,
+                                "run_id": pending_choice_cp.run_id,
+                                "previous_run_id": payload.get("run_id"),
+                            })
+                        answer = await self.agent.approve(
+                            pending_choice_cp.run_id, user_id, conversation_id,
+                            decision=picked["key"], stream=True,
+                            note=picked["label"], answers=picked["answers"])
+                        if effective_run_id:
+                            self.processed.append(effective_run_id)
+                        await self.mq.publish(
+                            OUTBOUND_TOPIC,
+                            sid,
+                            {"type": "answer", "session_id": sid,
+                             "run_id": effective_run_id, "answer": answer},
+                        )
+                        return answer
                     cp = None
                     if cp_mgr is not None:
                         try:
@@ -201,6 +243,20 @@ class SessionConsumer:
                             try:
                                 ap_cp = await cp_mgr.awaiting_approval_for_session(sid)
                             except Exception:
+                                ap_cp = None
+                        # 页面可能因旧版本、渲染异常或另一台设备没显示出选项卡。
+                        # 等待过久时不能让一条看不见的 approval 永久阻塞会话：
+                        # 新消息到达后自动取消过期等待，继续走下面的新规划/执行轮。
+                        if (ap_cp is not None and APPROVAL_STALE_SEC > 0
+                                and time.time() - float(ap_cp.updated_at_ms) / 1000.0
+                                > APPROVAL_STALE_SEC):
+                            try:
+                                await cp_mgr.cancel(
+                                    ap_cp, iteration=ap_cp.iteration,
+                                    messages=ap_cp.messages)
+                            except Exception:
+                                pass
+                            else:
                                 ap_cp = None
                         if ap_cp is not None:
                             ap = getattr(ap_cp, "approval", None) or {}

@@ -34,10 +34,10 @@ class ServerSettings:
 @dataclass
 class Capabilities:
     # 视觉理解：任何 OpenAI 兼容的**多模态**端点。默认与主 LLM 同源（deepseek-flash
-    # 实测能吃 image_url）；vl_key_env 未设置时回退复用主 LLM 的 key —— 一个 key 用到底。
+    # 实测能吃 image_url）；vl_key_env 有值时优先使用视觉专用 Key，否则回退主 LLM Key。
     vl_base: str = "https://api.deepseek.com"
     vl_model: str = "deepseek-flash"
-    vl_key_env: str = "OPENAI_API_KEY"
+    vl_key_env: str = "DEEPSEEK_VL_API_KEY"
     # 思考型模型的 content 会被 reasoning_content 抢预算，256 会稳定返回空描述
     vl_max_tokens: int = 1024
     # 思考模式默认关：understand_clips 是逐镜一次请求（177 段=177 次带图往返），
@@ -54,9 +54,15 @@ class Capabilities:
     # 因此白等了好几个来回。做成可配置，默认 8（提速近一倍且留余量）。
     vl_concurrency: int = 8
     # ASR（faster-whisper 本地 GPU）
+    asr_provider: str = "local"       # local | siliconflow
     asr_model: str = "small"
     asr_device: str = "auto"   # auto→cuda，失败回落 cpu
     asr_compute: str = "auto"  # float16 / int8 / auto
+    asr_cloud_base: str = "https://api.siliconflow.cn/v1"
+    asr_cloud_model: str = "XingChenAGI/XingChenASR-V3.2-Ultra"
+    asr_cloud_key_env: str = "SILICONFLOW_API_KEY"
+    asr_cloud_language: str = "zh"
+    asr_fallback_local: bool = True
     # ASR 超时按音频时长伸缩：timeout = base + 音频秒数 × per_audio，与音频无关的
     # 固定 provider_timeout_sec 会把长口播砍断（180s 固定 vs 16 分钟音频）。
     asr_timeout_base_sec: float = 60.0
@@ -171,6 +177,15 @@ class Settings:
             asr_model=c.get("asr_model", Capabilities.asr_model),
             asr_device=c.get("asr_device", Capabilities.asr_device),
             asr_compute=c.get("asr_compute", Capabilities.asr_compute),
+            asr_provider=c.get("asr_provider", Capabilities.asr_provider),
+            asr_cloud_base=c.get("asr_cloud_base", Capabilities.asr_cloud_base),
+            asr_cloud_model=c.get("asr_cloud_model", Capabilities.asr_cloud_model),
+            asr_cloud_key_env=c.get("asr_cloud_key_env",
+                                    Capabilities.asr_cloud_key_env),
+            asr_cloud_language=c.get("asr_cloud_language",
+                                     Capabilities.asr_cloud_language),
+            asr_fallback_local=bool(c.get("asr_fallback_local",
+                                          Capabilities.asr_fallback_local)),
             asr_timeout_base_sec=float(c.get("asr_timeout_base_sec",
                                              Capabilities.asr_timeout_base_sec)),
             asr_timeout_per_audio_sec=float(

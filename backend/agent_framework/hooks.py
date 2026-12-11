@@ -63,6 +63,16 @@ class AgentHook:
     async def before_iteration(self, context: AgentHookContext) -> None:
         """每轮调用 LLM 之前。"""
 
+    async def on_llm_request(
+        self, context: AgentHookContext, messages: list, tools: list,
+    ) -> None:
+        """一次 LLM 请求即将发出。只允许旁路观测，不得修改请求。"""
+
+    async def on_llm_response(
+        self, context: AgentHookContext, response: Any, elapsed: float,
+    ) -> None:
+        """一次 LLM 调用返回。只允许旁路观测，不得修改响应。"""
+
     async def on_stream(self, context: AgentHookContext, delta: str) -> None:
         """LLM 流式输出每一段时。"""
 
@@ -95,6 +105,12 @@ class AgentHook:
     ) -> None:
         """一次 LLM 调用返回的 token 用量。usage = {prompt_tokens, completion_tokens, total_tokens}。"""
 
+    async def on_video_progress(
+        self, context: AgentHookContext, *, stage: str, done: int = 0,
+        total: int = 0, message: str = "",
+    ) -> None:
+        """短视频长任务阶段进度。"""
+
     async def before_tool_call(
         self, context: AgentHookContext, tool_name: str, arguments: dict, *,
         call_id: str = "",
@@ -124,6 +140,16 @@ class AgentHook:
         """最终内容生成后，可修改并返回。"""
         return content
 
+    async def on_run_end(
+        self, context: AgentHookContext, status: str, answer: str,
+    ) -> None:
+        """一次生产 run 收尾。"""
+
+    async def on_run_error(
+        self, context: AgentHookContext, error: BaseException,
+    ) -> None:
+        """一次生产 run 未正常收尾。"""
+
 
 class CompositeHook(AgentHook):
     """把生命周期节点转发给一组 Hook；async 节点吞掉单个异常并记录日志。"""
@@ -146,6 +172,26 @@ class CompositeHook(AgentHook):
                 raise
             except Exception:  # noqa: BLE001
                 logger.exception("AgentHook.before_iteration error in %s", type(h).__name__)
+
+    async def on_llm_request(
+        self, context: AgentHookContext, messages: list, tools: list,
+    ) -> None:
+        for h in self._hooks:
+            try:
+                await h.on_llm_request(context, messages, tools)
+            except Exception:  # noqa: BLE001
+                logger.exception(
+                    "AgentHook.on_llm_request error in %s", type(h).__name__)
+
+    async def on_llm_response(
+        self, context: AgentHookContext, response: Any, elapsed: float,
+    ) -> None:
+        for h in self._hooks:
+            try:
+                await h.on_llm_response(context, response, elapsed)
+            except Exception:  # noqa: BLE001
+                logger.exception(
+                    "AgentHook.on_llm_response error in %s", type(h).__name__)
 
     async def on_stream(self, context: AgentHookContext, delta: str) -> None:
         for h in self._hooks:
@@ -204,6 +250,18 @@ class CompositeHook(AgentHook):
             except Exception:  # noqa: BLE001
                 logger.exception("AgentHook.on_llm_usage error in %s", type(h).__name__)
 
+    async def on_video_progress(
+        self, context: AgentHookContext, *, stage: str, done: int = 0,
+        total: int = 0, message: str = "",
+    ) -> None:
+        for h in self._hooks:
+            try:
+                await h.on_video_progress(
+                    context, stage=stage, done=done, total=total, message=message)
+            except Exception:  # noqa: BLE001
+                logger.exception(
+                    "AgentHook.on_video_progress error in %s", type(h).__name__)
+
     async def before_tool_call(
         self, context: AgentHookContext, tool_name: str, arguments: dict, *,
         call_id: str = "",
@@ -240,6 +298,26 @@ class CompositeHook(AgentHook):
             except Exception:  # noqa: BLE001
                 logger.exception("AgentHook.on_subagent_end error in %s", type(h).__name__)
 
+    async def on_run_end(
+        self, context: AgentHookContext, status: str, answer: str,
+    ) -> None:
+        for h in self._hooks:
+            try:
+                await h.on_run_end(context, status, answer)
+            except Exception:  # noqa: BLE001
+                logger.exception(
+                    "AgentHook.on_run_end error in %s", type(h).__name__)
+
+    async def on_run_error(
+        self, context: AgentHookContext, error: BaseException,
+    ) -> None:
+        for h in self._hooks:
+            try:
+                await h.on_run_error(context, error)
+            except Exception:  # noqa: BLE001
+                logger.exception(
+                    "AgentHook.on_run_error error in %s", type(h).__name__)
+
     def finalize_content(
         self, context: AgentHookContext, content: str | None
     ) -> str | None:
@@ -256,6 +334,23 @@ class CompositeHook(AgentHook):
                 continue
             content = got
         return content
+
+
+async def emit_video_progress(
+    *, stage: str, done: int = 0, total: int = 0, message: str = "",
+) -> None:
+    """把工具内部的短视频阶段回调转给当前 Agent Hook 链。
+
+    工具执行期间 ``agent.py`` 会把当前上下文和 Hook 链放进 contextvars。
+    工具里的同步 ``on_stage`` 回调通过 ``asyncio.create_task`` 调这里，任务会
+    继承创建时的上下文，因此不需要把 Agent 内部对象传进媒体管线。
+    """
+    context = _current_hook_ctx.get()
+    hooks = _current_hooks.get()
+    if context is None or hooks is None:
+        return
+    await hooks.on_video_progress(
+        context, stage=stage, done=done, total=total, message=message)
 
 
 # --------------------------------------------------------------------------
@@ -390,6 +485,64 @@ class OutboundStreamHook(AgentHook):
                 "run_id": context.extras.get("run_id"),
                 "iteration": context.iteration,
                 "resuming": resuming,
+            },
+        )
+
+
+_VIDEO_STAGE_RANGES: dict[str, tuple[int, int]] = {
+    "plan": (0, 8),
+    "voice": (8, 18),
+    "scenes": (18, 70),
+    "audit": (70, 84),
+    "audio": (84, 88),
+    "render": (88, 96),
+    "mux": (96, 98),
+    "upload": (98, 100),
+    "preview": (100, 100),
+    "done": (100, 100),
+}
+
+
+def _video_progress_percent(stage: str, done: int, total: int) -> float:
+    base = stage.removesuffix("_failed")
+    low, high = _VIDEO_STAGE_RANGES.get(base, (0, 100))
+    if low == high:
+        return float(low)
+    if total <= 0:
+        return float(low)
+    ratio = max(0.0, min(1.0, float(done) / float(total)))
+    return round(max(low, min(high, low + (high - low) * ratio)), 1)
+
+
+class VideoProgressHook(AgentHook):
+    """短视频阶段进度 → MQ OutBound → 前端聊天窗进度条。"""
+
+    def __init__(self, mq: MessageQueue, *, topic: str = OUTBOUND_TOPIC) -> None:
+        self._mq = mq
+        self._topic = topic
+
+    async def on_video_progress(
+        self, context: AgentHookContext, *, stage: str, done: int = 0,
+        total: int = 0, message: str = "",
+    ) -> None:
+        session_id = context.session.session_id
+        stage = str(stage or "unknown")
+        done = max(0, int(done or 0))
+        total = max(0, int(total or 0))
+        failed = stage == "failed" or stage.endswith("_failed")
+        await self._mq.publish(
+            self._topic,
+            session_id,
+            {
+                "type": "video_progress",
+                "session_id": session_id,
+                "run_id": context.extras.get("run_id"),
+                "stage": stage,
+                "done": done,
+                "total": total,
+                "percent": _video_progress_percent(stage, done, total),
+                "message": str(message or ""),
+                "failed": failed,
             },
         )
 
@@ -632,9 +785,58 @@ class MediaCardHook(AgentHook):
     不依赖 LLM 在最终回答里复述链接——链路确定性由 Hook 保证。
     """
 
-    def __init__(self, mq: MessageQueue, *, topic: str = OUTBOUND_TOPIC) -> None:
+    def __init__(self, mq: MessageQueue, *, topic: str = OUTBOUND_TOPIC,
+                 storage: Any = None) -> None:
         self._mq = mq
         self._topic = topic
+        self._storage = storage
+
+    async def _persist_media_now(
+        self,
+        context: AgentHookContext,
+        *,
+        item: dict[str, Any],
+        evidence: list[dict[str, Any]],
+        object_key: str,
+        artifact_id: Any,
+    ) -> bool:
+        """成片成功时立即落一条历史消息，不等待最终 answer。"""
+        storage = self._storage
+        session = context.session
+        if storage is None or not session.user_id or not session.conversation_id:
+            return False
+        title = str(item.get("title") or "")
+        body = f"成片已生成：{title}" if title else "成片已生成"
+        film_id = str(item.get("film_id") or "")
+        card = {
+            "type": "media",
+            "title": title,
+            "duration": item.get("duration"),
+            "hitmap": bool(item.get("hitmap")),
+            "artifact_id": artifact_id,
+            "film_id": film_id,
+            "voice_failed_shots": item.get("voice_failed_shots") or [],
+            "video_object_key": object_key,
+        }
+        if evidence:
+            card["evidence"] = evidence
+        try:
+            await storage.conversations.ensure(
+                session.user_id, session.conversation_id)
+            await storage.messages.append(
+                session.user_id,
+                session.conversation_id,
+                "assistant",
+                content=body,
+                qa={"parts": [card, {"type": "answer", "content": body}]},
+            )
+            await storage.conversations.touch(
+                session.user_id, session.conversation_id)
+            return True
+        except Exception:
+            logger.warning(
+                "成片卡即时落库失败，退回最终答复时落库", exc_info=True)
+            return False
 
     async def after_execute_tools(self, context: AgentHookContext) -> None:
         session_id = context.session.session_id
@@ -656,6 +858,11 @@ class MediaCardHook(AgentHook):
             # 证据分级（真节点在终态产物里带一份）：卡片要说清哪几条是机器算过/抽帧看过、
             # 哪几条压根没验。没有这个字段的链路（离线替身、旧数据）不硬造一条空账。
             evidence = _evidence_view(item.get("evidence"))
+            film_id = str(
+                item.get("film_id")
+                or (data.get("film_id") if isinstance(data, dict) else "")
+                or ""
+            )
             frame = {
                 "type": "media",
                 "session_id": session_id,
@@ -663,6 +870,8 @@ class MediaCardHook(AgentHook):
                 "media_url": item["media_url"],
                 "title": item.get("title") or "",
                 "duration": item.get("duration"),
+                "film_id": film_id,
+                "voice_failed_shots": item.get("voice_failed_shots") or [],
                 # 前端「选区改」按钮的开关：两条剪辑链的终态都带 hitmap（屏幕上这一块 /
                 # 时间线上这一段 ↔ 出片时量好的那份凭据）。没有表就只能整片重做，
                 # 按钮摆上去点了也是 404——所以判据从产物里带出来，不由前端猜。
@@ -677,14 +886,26 @@ class MediaCardHook(AgentHook):
             # video 字段）+ artifact_id 才是稳定指针，读取历史时再现签一条直链。
             object_key = item.get("video")
             if isinstance(object_key, str) and object_key:
-                record_rendered_media({
-                    "artifact_id": data.get("artifact_id") if isinstance(data, dict) else None,
-                    "video_object_key": object_key,
-                    "title": item.get("title") or "",
-                    "duration": item.get("duration"),
-                    "hitmap": bool(item.get("hitmap")),
-                    **({"evidence": evidence} if evidence else {}),
-                })
+                persisted = await self._persist_media_now(
+                    context,
+                    item=item,
+                    evidence=evidence,
+                    object_key=object_key,
+                    artifact_id=(data.get("artifact_id")
+                                 if isinstance(data, dict) else None),
+                )
+                if not persisted:
+                    record_rendered_media({
+                        "artifact_id": (data.get("artifact_id")
+                                        if isinstance(data, dict) else None),
+                        "video_object_key": object_key,
+                        "title": item.get("title") or "",
+                        "duration": item.get("duration"),
+                        "film_id": film_id,
+                        "voice_failed_shots": item.get("voice_failed_shots") or [],
+                        "hitmap": bool(item.get("hitmap")),
+                        **({"evidence": evidence} if evidence else {}),
+                    })
 
 def _truncate(s: str, n: int) -> str:
     return s if len(s) <= n else s[:n] + "…"

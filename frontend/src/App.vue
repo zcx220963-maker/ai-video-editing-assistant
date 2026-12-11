@@ -1,12 +1,24 @@
 ﻿<script setup>
-// 智能创作助手 · 前端主界面
+// FramePilot · 前端主界面
 // 数据流严格对应后端文档链路：
 //   发送 → POST /chat（MQ InBound）；结果 → WS /ws/{conv}?token= 收
 //   delta / stream_end / answer（MQ OutBound → Connection Manager 回投）。
 // 身份（spec §7）：首次访问 POST /register 换一份 token，之后 HTTP 带 Bearer、
 //   WS 带 ?token=；请求里不再出现 user_id——它由服务端从 token 反查。
-import { computed, reactive, ref, watch, nextTick, onMounted, onBeforeUnmount } from "vue";
+import { computed, reactive, ref, watch, nextTick, onMounted, onBeforeUnmount, h } from "vue";
 import MotionEditor from "./MotionEditor.vue";
+
+const nativeFetch = window.fetch.bind(window);
+async function fetch(input, init) {
+  const response = await nativeFetch(input, init);
+  if (response.status === 401) {
+    const raw = typeof input === "string" ? input : (input && input.url) || "";
+    let pathname = "";
+    try { pathname = new URL(raw, location.href).pathname; } catch (_) { /* noop */ }
+    if (!pathname.startsWith("/auth/")) forgetToken();
+  }
+  return response;
+}
 
 const TOKEN_KEY = "ca.token";
 // 浏览器只留凭证：身份由 token 反查，会话列表与历史都从服务端读。
@@ -17,19 +29,153 @@ function rid(n = 8) {
   return Math.random().toString(36).slice(2, 2 + n);
 }
 
-// 轻量 markdown：只解析 **加粗**，逐段渲染（不用 v-html，避免注入）。
-function segs(text) {
-  const parts = [];
-  const re = /\*\*(.+?)\*\*/g;
+function playableMediaUrl(url) {
+  const value = String(url || "");
+  if (value.startsWith("memory://")) {
+    // Memory storage is process-local and intentionally has no public media route.
+    return "";
+  }
+  return value;
+}
+
+// 安全、轻量的 Markdown 渲染。只生成 Vue VNode，不使用 v-html。
+function safeHref(raw) {
+  const value = String(raw || "").trim();
+  if (!value) return "";
+  if (value.startsWith("/") || value.startsWith("#")) return value;
+  try {
+    const u = new URL(value);
+    return ["http:", "https:", "mailto:"].includes(u.protocol) ? u.href : "";
+  } catch (_) {
+    return "";
+  }
+}
+
+function parseInline(text) {
+  const src = String(text || "");
+  const out = [];
+  const re = /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\([^)]+\))/g;
   let last = 0;
   let m;
-  while ((m = re.exec(text))) {
-    if (m.index > last) parts.push({ t: text.slice(last, m.index) });
-    parts.push({ t: m[1], b: true });
-    last = m.index + m[0].length;
+  while ((m = re.exec(src))) {
+    if (m.index > last) out.push({ kind: "text", text: src.slice(last, m.index) });
+    const raw = m[0];
+    if (raw.startsWith("**")) {
+      out.push({ kind: "strong", text: raw.slice(2, -2) });
+    } else if (raw.startsWith("`")) {
+      out.push({ kind: "code", text: raw.slice(1, -1) });
+    } else {
+      const match = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(raw);
+      const href = safeHref(match?.[2]);
+      out.push(href
+        ? { kind: "link", text: match[1], href }
+        : { kind: "text", text: match?.[1] || raw });
+    }
+    last = m.index + raw.length;
   }
-  if (last < text.length) parts.push({ t: text.slice(last) });
-  return parts;
+  if (last < src.length) out.push({ kind: "text", text: src.slice(last) });
+  return out;
+}
+
+const InlineMarkdown = {
+  props: { text: { type: String, default: "" } },
+  setup(props) {
+    return () => h("span", { class: "md-inline" }, parseInline(props.text).map((part) => {
+      if (part.kind === "strong") return h("strong", part.text);
+      if (part.kind === "code") return h("code", { class: "md-code" }, part.text);
+      if (part.kind === "link") {
+        return h("a", {
+          href: part.href, target: "_blank", rel: "noopener noreferrer",
+        }, part.text);
+      }
+      return h("span", part.text);
+    }));
+  },
+};
+
+const _mdCache = new Map();
+function mdBlocks(text) {
+  const src = String(text || "").replace(/\r\n?/g, "\n");
+  if (_mdCache.has(src)) return _mdCache.get(src);
+  const lines = src.split("\n");
+  const blocks = [];
+  const isBlank = (line) => !String(line || "").trim();
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (isBlank(line)) { i += 1; continue; }
+
+    const fence = /^```([\w+-]*)\s*$/.exec(line);
+    if (fence) {
+      const code = [];
+      i += 1;
+      while (i < lines.length && !/^```\s*$/.test(lines[i])) code.push(lines[i++]);
+      if (i < lines.length) i += 1;
+      blocks.push({ type: "code", lang: fence[1] || "", text: code.join("\n") });
+      continue;
+    }
+
+    const heading = /^(#{1,3})\s+(.+)$/.exec(line);
+    if (heading) {
+      blocks.push({ type: "heading", level: heading[1].length, text: heading[2].trim() });
+      i += 1;
+      continue;
+    }
+
+    if (/^\s*(?:---+|\*\*\*+|___+)\s*$/.test(line)) {
+      blocks.push({ type: "hr" });
+      i += 1;
+      continue;
+    }
+
+    if (/^\s*>\s?/.test(line)) {
+      const quote = [];
+      while (i < lines.length && /^\s*>\s?/.test(lines[i])) {
+        quote.push(lines[i++].replace(/^\s*>\s?/, ""));
+      }
+      blocks.push({ type: "quote", text: quote.join("\n") });
+      continue;
+    }
+
+    const isUl = /^\s*[-*]\s+/.test(line);
+    const isOl = /^\s*\d+\.\s+/.test(line);
+    if (isUl || isOl) {
+      const ordered = isOl;
+      const items = [];
+      const re = ordered ? /^\s*\d+\.\s+(.+)$/ : /^\s*[-*]\s+(.+)$/;
+      while (i < lines.length && re.test(lines[i])) items.push(re.exec(lines[i++])[1]);
+      blocks.push({ type: "list", ordered, items });
+      continue;
+    }
+
+    if (line.includes("|") && i + 1 < lines.length
+        && /^\s*\|?\s*:?-{3,}/.test(lines[i + 1])) {
+      const splitRow = (row) => row.replace(/^\s*\|/, "").replace(/\|\s*$/, "")
+        .split("|").map((cell) => cell.trim());
+      const header = splitRow(line);
+      i += 2;
+      const rows = [];
+      while (i < lines.length && lines[i].includes("|") && !isBlank(lines[i])) {
+        rows.push(splitRow(lines[i++]));
+      }
+      blocks.push({ type: "table", header, rows });
+      continue;
+    }
+
+    const paragraph = [line.trim()];
+    i += 1;
+    while (i < lines.length && !isBlank(lines[i])
+           && !/^```/.test(lines[i]) && !/^(#{1,3})\s+/.test(lines[i])
+           && !/^\s*>\s?/.test(lines[i]) && !/^\s*[-*]\s+/.test(lines[i])
+           && !/^\s*\d+\.\s+/.test(lines[i])) {
+      paragraph.push(lines[i].trim());
+      i += 1;
+    }
+    blocks.push({ type: "paragraph", text: paragraph.join("\n") });
+  }
+  if (_mdCache.size > 240) _mdCache.clear();
+  _mdCache.set(src, blocks);
+  return blocks;
 }
 
 const userId = ref("");                     // 只由服务端反查得到，本地不存身份
@@ -118,26 +264,76 @@ function freshConv() {
 
 const convs = ref([]);
 const active = ref("");
+const convHasMore = ref(false);
+const convNextOffset = ref(0);
+const loadingMoreConvs = ref(false);
+let convLoadEpoch = 0;       // 新建会话后，晚到的 /convs 响应不得把 active 抢回旧会话
 
 // 会话列表与历史都从服务端读：换浏览器 / 清缓存，只要 token 还在就接得上。
 async function loadConvs() {
+  const epoch = convLoadEpoch;
   let list = [];
+  let hasMore = false;
+  let nextOffset = 0;
   let failed = "";
   try {
-    const r = await fetch("/convs", { headers: authHeaders() });
+    const r = await fetch("/convs?limit=50&offset=0", { headers: authHeaders() });
     if (!r.ok) throw new Error("HTTP " + r.status);
     const j = await r.json();
     list = (j.conversations || []).map((c) => ({
       id: c.conversation_id, title: c.title || "新对话",
       ts: Date.parse(c.updated_at) || Date.now(),
     }));
+    hasMore = !!j.has_more;
+    nextOffset = Number(j.next_offset) || 0;
   } catch (e) {
     failed = e.message;
   }
+  if (epoch !== convLoadEpoch) {
+    // 用户在列表请求返回前已经点了“新对话”：保留新会话与当前 active，
+    // 只把晚到的服务器会话按 id 合并进来。
+    const have = new Set(convs.value.map((c) => c.id));
+    convs.value.push(...list.filter((c) => !have.has(c.id)));
+    return;
+  }
+  convHasMore.value = hasMore;
+  convNextOffset.value = nextOffset;
   convs.value = list.length ? list : [freshConv()];
-  await openConv(convs.value[0].id);
+  const wanted = new URLSearchParams(location.search).get("conv");
+  const target = (wanted && convs.value.find((c) => c.id === wanted))
+    ? wanted : convs.value[0].id;
+  await openConv(target);
   if (failed) {
     msgs(active.value).push({ role: "assistant", text: "会话列表没读出来：" + failed, state: "error" });
+  }
+}
+
+async function loadMoreConvs() {
+  if (loadingMoreConvs.value || !convHasMore.value) return;
+  loadingMoreConvs.value = true;
+  try {
+    const epoch = convLoadEpoch;
+    const r = await fetch(
+      `/convs?limit=50&offset=${encodeURIComponent(convNextOffset.value)}`,
+      { headers: authHeaders(), cache: "no-store" },
+    );
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.detail || ("HTTP " + r.status));
+    if (epoch !== convLoadEpoch) return;
+    const have = new Set(convs.value.map((c) => c.id));
+    const older = (j.conversations || []).map((c) => ({
+      id: c.conversation_id, title: c.title || "新对话",
+      ts: Date.parse(c.updated_at) || Date.now(),
+    })).filter((c) => !have.has(c.id));
+    convs.value.push(...older);
+    convHasMore.value = !!j.has_more;
+    convNextOffset.value = Number(j.next_offset) || convNextOffset.value;
+  } catch (e) {
+    msgs(active.value).push({
+      role: "assistant", text: "更早的会话没读出来：" + e.message, state: "error",
+    });
+  } finally {
+    loadingMoreConvs.value = false;
   }
 }
 
@@ -162,9 +358,11 @@ async function loadHistory(cid, force) {
       for (const card of (m.media || [])) {
         list.push({
           role: "assistant", kind: "media", state: "done",
-          text: card.title || "成片已渲染", url: card.media_url, duration: card.duration,
+          text: card.title || "成片已渲染",
+          url: playableMediaUrl(card.media_url), duration: card.duration,
           evidence: card.evidence || [],
           artifactId: card.artifact_id, hitmap: !!card.hitmap,
+          filmId: card.film_id || "", voiceFailed: card.voice_failed_shots || [],
         });
         hasMedia = true;
       }
@@ -215,8 +413,15 @@ async function checkActiveRun(cid) {
     const j = await r.json();
     // 没有「在途」也没有「等审批」的 run ≠ 这个会话没出过事：**死在半路**也是没有
     // 在途 run，而服务端 /runs/active 对 failed 一个字都不回。见下面的兜底。
-    if (!j.run) { await offerResumeIfInterrupted(cid); return; }
+    if (!j.run) {
+      invalidateApprovalCard(cid, "", { clearParked: true });
+      await offerResumeIfInterrupted(cid);
+      return;
+    }
     if (j.run.status === "running") {
+      // 审批已经提交，或者 run 已进入执行态：旧的问题卡必须立即失效。
+      // 否则用户仍能点「确认」，最后只能收到后端 409。
+      invalidateApprovalCard(cid, "", { clearParked: true });
       busy[cid] = j.run.run_id;
       msgs(cid).push({
         role: "assistant", text: "⏳ 任务正在后台运行中，正在接续进度…", state: "streaming",
@@ -237,37 +442,25 @@ async function checkActiveRun(cid) {
     // （reloadAfterReconnect → checkActiveRun），于是用户选到一半、
     // 连接一断一重，卡片就被重建、已选全丢——真机反馈正是
     // 「用户还没选完就跳另一个卡片，还要用户去找」。
-    // 所以这里只认「这个 run + 这道题」还没弹过才弹：
-    // 同一 run 的同一个 ask 再进来一律跳过，把选择留在用户手上。
+    // 同一条 approval 每次重连都可能重放；由 approvalBubble 按 run_id 复用气泡，
+    // questionCard 再按当前打开的题去重，不能用一个跨重连的“已弹过”集合。
     if (j.run.status === "awaiting_approval" && j.run.approval) {
       if (cid !== active.value) return;
       const ap = j.run.approval;
       const rid = String(ap.run_id || j.run.run_id || "");
       const title = String((ap.ask && ap.ask.title) || ap.reason || "");
-      const sig = `${rid}\u0000${title}`;
       busy[cid] = j.run.run_id;
 
-      // 这条路径**只负责"冷启动时把卡补回来"**（首次进会话 / 整页刷新）。
-      // 去重规则两条：
-      //  · 这道题已经补弹过 → 不再补（否则 WS 每次重连都会重建一次卡）；
-      //  · 或者正开着一张同签名的卡（用户还没提交）→ 更不能重建。
-      //
-      // 为什么不去重会出事：questionCard 是单例，openQuestionCard 每次都整体重建
-      // （answers/customAnswers 清空）。这条路径在 **WS 每次重连**时都跑
-      // （reloadAfterReconnect → checkActiveRun），于是用户选到一半、连接一断一重，
-      // 卡片就被重建、已选全丢——真机反馈正是
-      // 「用户还没选完就跳另一个卡片，还要用户去找」。
-      //
-      // 新题不会因此漏弹：新题是一条**新的**签名，WS 与这条路径都会放行；
-      // 两条路径共用同一套签名（run_id + 标题），所以谁先弹都不会互相打架。
-      // 用户答完时 `decideApproval` 会清掉这个集合，换一版后被重新问到仍弹得出。
-      const seen = askedCards[cid] || new Set();
+      // 只按「当前是否已经开着同一道题」去重。不能再用跨重连的 seen 集合：
+      // 用户点过「稍后再说」或页面状态丢过一次后，旧 seen 会让等待中的审批
+      // 永远不再显示，而服务端仍在用 awaiting_approval 阻塞所有新消息。
       const same = questionCard.value
         && String(questionCard.value.run_id || "") === rid
         && String(questionCard.value.pages?.[0]?.title || "") === title;
-      if (same || seen.has(sig)) return;
-      seen.add(sig);
-      askedCards[cid] = seen;
+      if (same) return;
+      // 会话里只剩一条在途 run。现在拿到的是另一条审批时，之前那张
+      // （例如已取消任务的卡）不能再排队回来。
+      invalidateApprovalCard(cid, "", { clearParked: true });
       approvalBubble(cid, {
         run_id: ap.run_id || j.run.run_id,
         reason: ap.reason || "",
@@ -275,8 +468,74 @@ async function checkActiveRun(cid) {
         fallback_options: ap.fallback_options || [],
         ask: ap.ask || undefined,
       });
+      return;
     }
+    // 端点按契约只回 running / awaiting_approval；其他状态也一律按终态处理，
+    // 不让任何审批按钮继续留在界面上。
+    invalidateApprovalCard(cid, "", { clearParked: true });
   } catch (_) { /* 查不到不影响正常使用 */ }
+}
+
+// WebSocket 审批帧是一次性事件；页面短暂断线、切会话或浏览器丢帧时，服务端仍会
+// 持久化 awaiting_approval，但前端可能永远没有 questionCard。这里定时做一次
+// **只读审批对账**：只补 awaiting_approval，不处理 running，不打断正在执行的 run。
+let approvalSyncBusy = false;
+let approvalSyncTimer = null;
+
+function approvalKey(ap) {
+  const calls = Array.isArray(ap?.calls) ? ap.calls : [];
+  const callIds = calls.map((c) => String(c?.id || c?.name || "")).join(",");
+  return [
+    String(ap?.run_id || ""),
+    callIds,
+    String(ap?.ask?.title || ap?.reason || ""),
+  ].join("|");
+}
+
+async function syncActiveApproval(cid) {
+  if (!cid || cid !== active.value || approvalSyncBusy) return;
+  if (loginView.value || !token.value || !userId.value) return;
+  if (document.visibilityState !== "visible") return;
+  if (questionCard.value?.submitting) return;
+  approvalSyncBusy = true;
+  try {
+    const r = await fetch(
+      `/convs/${encodeURIComponent(cid)}/runs/active`,
+      { headers: authHeaders(), cache: "no-store" },
+    );
+    if (!r.ok) return;
+    const j = await r.json();
+    const run = j.run;
+    if (!run || run.status !== "awaiting_approval" || !run.approval) {
+      // 对账不只负责「补弹」，还必须负责「撤卡」。服务端已经结束或开始执行时，
+      // 任何仍留在页面上的审批按钮都是过期状态。
+      invalidateApprovalCard(cid, "", { clearParked: true });
+      return;
+    }
+    const ap = run.approval;
+    const key = approvalKey({ ...ap, run_id: ap.run_id || run.run_id });
+    const openKey = questionCard.value?.approval
+      ? approvalKey({
+          ...questionCard.value.approval,
+          run_id: questionCard.value.run_id
+            || questionCard.value.approval.run_id || "",
+        })
+      : "";
+    if (key === openKey) return;
+    invalidateApprovalCard(cid, "", { clearParked: true });
+    busy[cid] = run.run_id;
+    approvalBubble(cid, {
+      run_id: ap.run_id || run.run_id,
+      reason: ap.reason || "",
+      calls: ap.calls || [],
+      fallback_options: ap.fallback_options || [],
+      ask: ap.ask || undefined,
+    });
+  } catch (_) {
+    /* 审批对账是增益，网络失败不改变现有任务状态 */
+  } finally {
+    approvalSyncBusy = false;
+  }
 }
 
 // 冷启动兜底之二：上一个任务**停在半路**时，界面上得有一个能点的东西。
@@ -358,7 +617,6 @@ const stopping = reactive({});   // convId -> 已点「停止」，正在收尾�
 const streamCur = {};        // convId -> 当前流式气泡
 // convId -> 已经弹过的那道题签名。见 checkActiveRun 的说明：
 // 它是「不要因为一次重连就把用户选到一半的卡片重建掉」的那道闸。
-const askedCards = reactive({});
 const connected = reactive({});
 const draft = ref("");
 // 输入框跟着内容长高：换行的长句不用挤在一条横线里，到 240px 封顶后再内部滚动。
@@ -397,9 +655,8 @@ const skillForm = ref(null);      // null=查看态;非空=编辑态
 const skillBusy = ref(false);
 // —— 布局:左栏收起/展开 + 右侧抽屉拖宽 ——
 const railOpen = ref(localStorage.getItem("ca.railOpen") !== "0");
-// 「一句话出片」的模式：`preview`（默认，先出分镜给你看）或 `auto`（跳过预览直接烧渲染）。
-// 一次成片十几到几十分钟，跳过预览是"我知道我要什么"。存 localStorage，跟这个浏览器走。
-const filmMode = ref(localStorage.getItem("ca.filmMode") || "preview");
+// 「一句话出片」只影响本轮出片策略，不得改写用户原话，也不跨消息永久生效。
+const filmMode = ref("preview");
 const filmOpen = ref(false);
 const fmEl = ref(null);
 function pickFilm(v) {
@@ -408,10 +665,11 @@ function pickFilm(v) {
 }
 function setFilmMode(v) {
   filmMode.value = v === "auto" ? "auto" : "preview";
-  localStorage.setItem("ca.filmMode", filmMode.value);
 }
 // 点别处收起下拉。`@click.stop` 在触发元素上，所以这里只管"外面"。
 onMounted(() => {
+  // 旧版本把这枚 UI 开关持久化过；清掉残留值，避免刷新后仍偷偷开着全自动。
+  localStorage.removeItem("ca.filmMode");
   document.addEventListener("click", (e) => {
     if (fmEl.value && !fmEl.value.contains(e.target)) filmOpen.value = false;
   });
@@ -1035,7 +1293,9 @@ const activePanel = ref(null);
 // 别的面板沿用老宽度、老键 `ca.drawerW`——用户之前拖出来的宽度不会丢。
 // 四个库改成资源管理器那种两栏（左文件夹、右内容）之后，380px 连一行表格都排不下；
 // 这几屏各给一个够宽的初值。用户拖过的宽度仍按 `ca.drawerW.<panel>` 记着，不会被覆盖。
-const DRAWER_W_DEFAULT = { textlib: 960, library: 760, bgm: 760, tools: 620 };
+const DRAWER_W_DEFAULT = {
+  textlib: 960, library: 760, bgm: 760, tools: 620, eval: 980,
+};
 const DRAWER_W_MIN = 300;
 const DRAWER_W_MAX = 1000;      // 上限跟着抬高：样张那一屏宽一点才排得开两列卡
 const DRAWER_W_FALLBACK = 380;
@@ -1068,8 +1328,13 @@ function startResize(ev) {
 }
 // 换面板＝换成那一屏自己记着的宽度（文字库第一次打开是 560，其余是 380）。
 watch(activePanel, (p) => { drawerW.value = drawerWOf(p); });
+watch(activePanel, (panel) => {
+  if (panel !== "eval") stopEvalPolling();
+  if (panel !== "eval") stopEvalLivePolling();
+});
 const libraryItems = ref([]);
 const loadingLibrary = ref(false);
+const libraryUploadMsg = ref("");
 const libSelected = reactive({});   // material_id -> true
 const deletingLib = ref(false);
 // 四个库同一种形状：左边一列文件夹（类型 / 来源 / 维度），右边是这个文件夹里的东西。
@@ -1138,7 +1403,10 @@ async function loadMaterials() {
   loadingLibrary.value = true;
   try {
     await ensureIdentity();
-    const r = await fetch("/materials", { headers: authHeaders() });
+    const r = await fetch("/materials", {
+      headers: authHeaders(),
+      cache: "no-store",
+    });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.detail || ("HTTP " + r.status));
     libraryItems.value = j.materials || [];
@@ -1704,13 +1972,6 @@ async function doResume(run) {
   }
 }
 
-async function toggleTimeline() {
-  activePanel.value = activePanel.value === 'timeline' ? null : 'timeline';
-  if (activePanel.value === 'timeline') {
-    await loadTimelineList();
-  }
-}
-
 async function loadTimelineList() {
   loadingTimeline.value = true;
   timelineError.value = "";
@@ -1829,7 +2090,7 @@ async function renderDirect() {
       if (done.status === "failed") throw new Error(done.error || "渲染失败");
       view = done;
     }
-    editingTimeline.value.video_url = view.media_url;
+    editingTimeline.value.video_url = playableMediaUrl(view.media_url);
     editingTimeline.value.duration_sec = view.duration;
     await saveTimeline();
     renderProgress.value = view;
@@ -2041,6 +2302,428 @@ async function toggleHelp() {
     await loadTools();
     loadMcpAdmin();
     loadSkillsAdmin();
+  }
+}
+
+const evalFrameKey = ref(0);
+const evalFrameLoaded = ref(false);
+const evalView = ref("live");
+const evalServiceUrl = `${location.protocol}//${location.hostname}:9011`;
+const evalDashboardUrl = `${evalServiceUrl}/dashboard`;
+const evalDashboardStatus = ref({
+  available: false, checked: false, error: "",
+});
+const evalTraceUrl = ref("");
+const evalJob = ref({ active: false, job: null });
+const evalJobBusy = ref(false);
+const evalJobError = ref("");
+const evalLiveRuns = ref([]);
+const evalSelectedRunId = ref("");
+const evalSelectedRun = ref(null);
+const evalLiveEvents = ref([]);
+const evalLiveNextSeq = ref(0);
+const evalLiveLoading = ref(false);
+let evalTraceObjectUrl = "";
+let evalPollTimer = null;
+let evalLiveTimer = null;
+const evalFrameSrc = computed(() => {
+  if (evalView.value === "trace") return evalTraceUrl.value || "about:blank";
+  return `${evalDashboardUrl}?frame=${evalFrameKey.value}`;
+});
+const evalJobPercent = computed(() => {
+  const value = Number(evalJob.value?.job?.progress || 0);
+  return Math.max(0, Math.min(100, Number.isFinite(value) ? value : 0));
+});
+const evalJobSummary = computed(() => {
+  const job = evalJob.value?.job;
+  if (!job) return "尚未运行项目评测";
+  if (job.status === "running") {
+    return `正在运行 ${job.completed_cases || 0}/${job.total_cases || 40}`;
+  }
+  if (job.status === "completed") {
+    return `${job.passed_cases || 0}/${job.reported_cases || job.total_cases} 通过`;
+  }
+  if (job.status === "interrupted") return "上次评测被服务重启中断";
+  if (job.status === "failed") return "上次评测失败";
+  return String(job.status || "等待运行");
+});
+const evalSelectedRunActive = computed(() => {
+  const status = evalSelectedRun.value?.status || "";
+  return ["running", "awaiting_approval"].includes(status);
+});
+const evalIntentGuard = computed(() => evalLiveEvents.value.find(
+  (event) => event.type === "intent_guard",
+) || null);
+const evalActiveRunCount = computed(() => evalLiveRuns.value.filter(
+  (run) => ["running", "awaiting_approval"].includes(run.status),
+).length);
+
+const EVAL_EVENT_LABELS = {
+  run_started: "开始执行",
+  run_resumed: "继续执行",
+  intent_guard: "Jev 意图判断",
+  iteration_started: "新回合",
+  llm_requested: "请求模型",
+  llm_response: "模型回复",
+  llm_usage: "Token 用量",
+  stage_entered: "进入 Stage",
+  tool_call_started: "调用工具",
+  tool_call_finished: "工具完成",
+  run_awaiting_approval: "等待确认",
+  video_progress: "视频进度",
+  run_completed: "执行完成",
+  run_stopped: "执行暂停",
+  run_cancelled: "执行取消",
+  run_failed: "执行失败",
+};
+
+function evalRunStatusLabel(status) {
+  return ({
+    running: "运行中",
+    awaiting_approval: "等待确认",
+    completed: "已完成",
+    stopped: "已暂停",
+    cancelled: "已取消",
+    failed: "失败",
+  })[status] || (status || "未知");
+}
+
+function evalEventLabel(type) {
+  return EVAL_EVENT_LABELS[type] || type || "事件";
+}
+
+function evalEventSummary(event) {
+  const type = event.type;
+  if (type === "intent_guard") {
+    const source = event.used_jev ? "Jev"
+      : event.used_fallback ? "主模型兜底" : "安全兜底";
+    return `${source} · ${event.choice || "uncertain"} · 只读=${event.read_only ? "是" : "否"} · ${Math.round(Number(event.confidence || 0) * 100)}% · ${event.latency_ms || 0}ms`;
+  }
+  if (type === "iteration_started") return `第 ${event.iteration || 0} 回合`;
+  if (type === "stage_entered") return event.stage || "";
+  if (type === "llm_requested") {
+    return `${event.message_count || 0} 条消息 · ${event.tool_count || 0} 个工具`;
+  }
+  if (type === "llm_response") {
+    const tools = (event.tool_names || []).filter(Boolean);
+    if (tools.length) return tools.join("、");
+    return event.content_preview || "无工具调用";
+  }
+  if (type === "llm_usage") {
+    const usage = event.usage || {};
+    return `${usage.total_tokens || 0} tokens`;
+  }
+  if (type === "tool_call_started") {
+    return event.tool || "工具";
+  }
+  if (type === "tool_call_finished") {
+    return `${event.tool || "工具"} · ${event.ok ? "成功" : "失败"} · ${event.elapsed || 0}s`;
+  }
+  if (type === "run_awaiting_approval") {
+    return event.reason || "等待用户确认";
+  }
+  if (type === "video_progress") {
+    return [event.stage, event.done || 0, event.total || 0, event.message]
+      .filter((value) => value !== "").join(" · ");
+  }
+  if (type === "run_completed") return event.answer_preview || "";
+  if (type === "run_failed") return event.error || "";
+  if (type === "run_started") return event.message || "";
+  return "";
+}
+
+function evalEventPayload(event) {
+  let value = null;
+  if (event.type === "tool_call_started") value = event.arguments;
+  else if (event.type === "tool_call_finished") value = event.result_preview;
+  else if (event.type === "llm_response") value = event.content_preview;
+  else if (event.type === "llm_usage") value = event.usage;
+  else if (event.type === "intent_guard") value = {
+    choice: event.choice || "",
+    confidence: event.confidence,
+    inquiry: event.inquiry,
+    execute: event.execute,
+    read_only: event.read_only,
+    used_jev: event.used_jev,
+    used_fallback: event.used_fallback,
+    decision_source: event.decision_source || "",
+    latency_ms: event.latency_ms,
+    reason: event.reason || "",
+  };
+  else if (event.type === "run_awaiting_approval") value = {
+    calls: event.calls || [], ask: event.ask || {}, reason: event.reason || "",
+  };
+  if (value === null || value === undefined || value === "") return "";
+  try {
+    return (typeof value === "string"
+      ? value
+      : JSON.stringify(value, null, 2)).slice(0, 2200);
+  } catch (_) {
+    return String(value).slice(0, 2200);
+  }
+}
+
+function evalTime(value) {
+  const ms = Date.parse(value || "");
+  if (!Number.isFinite(ms)) return "";
+  return new Date(ms).toLocaleTimeString("zh-CN", {
+    hour: "2-digit", minute: "2-digit", second: "2-digit",
+  });
+}
+
+function stopEvalPolling() {
+  if (evalPollTimer) clearInterval(evalPollTimer);
+  evalPollTimer = null;
+}
+
+function stopEvalLivePolling() {
+  if (evalLiveTimer) clearInterval(evalLiveTimer);
+  evalLiveTimer = null;
+}
+
+function startEvalPolling() {
+  stopEvalPolling();
+  evalPollTimer = setInterval(() => { void refreshEvalJob(); }, 2000);
+}
+
+function revokeEvalTrace() {
+  if (evalTraceObjectUrl) URL.revokeObjectURL(evalTraceObjectUrl);
+  evalTraceObjectUrl = "";
+  evalTraceUrl.value = "";
+}
+
+async function refreshEvalJob() {
+  try {
+    await ensureIdentity();
+    const r = await fetch("/eval/status", {
+      headers: authHeaders(),
+      cache: "no-store",
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.detail || ("HTTP " + r.status));
+    const previous = evalJob.value?.job;
+    evalJob.value = j;
+    const current = j.job;
+    if (previous?.status === "running"
+        && current
+        && current.status !== "running") {
+      evalFrameLoaded.value = false;
+      evalFrameKey.value += 1;
+      if (evalView.value === "trace") await loadEvalTrace();
+    }
+    if (!j.active) stopEvalPolling();
+  } catch (e) {
+    evalJobError.value = "评测状态读取失败：" + e.message;
+  }
+}
+
+async function refreshEvalDashboardStatus() {
+  try {
+    await ensureIdentity();
+    const r = await fetch("/eval/dashboard/status", {
+      headers: authHeaders(),
+      cache: "no-store",
+    });
+    const payload = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(payload.detail || ("HTTP " + r.status));
+    evalDashboardStatus.value = {
+      ...payload,
+      checked: true,
+      error: String(payload.error || ""),
+    };
+  } catch (e) {
+    evalDashboardStatus.value = {
+      available: false,
+      checked: true,
+      error: e.message || "评测面板状态读取失败",
+    };
+  }
+}
+
+async function loadEvalTrace() {
+  evalFrameLoaded.value = false;
+  evalJobError.value = "";
+  try {
+    await ensureIdentity();
+    const r = await fetch("/eval/trace", {
+      headers: authHeaders(),
+      cache: "no-store",
+    });
+    if (!r.ok) {
+      const j = await r.json().catch(() => ({}));
+      throw new Error(j.detail || ("HTTP " + r.status));
+    }
+    const html = await r.text();
+    revokeEvalTrace();
+    evalTraceObjectUrl = URL.createObjectURL(
+      new Blob([html], { type: "text/html;charset=utf-8" }),
+    );
+    evalTraceUrl.value = evalTraceObjectUrl;
+    evalFrameKey.value += 1;
+  } catch (e) {
+    revokeEvalTrace();
+    evalJobError.value = "项目链路读取失败：" + e.message;
+  }
+}
+
+async function loadEvalLiveRuns(selectFirst = false) {
+  evalLiveLoading.value = true;
+  try {
+    await ensureIdentity();
+    const r = await fetch("/eval/live/runs?limit=100", {
+      headers: authHeaders(),
+      cache: "no-store",
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.detail || ("HTTP " + r.status));
+    evalJobError.value = "";
+    evalLiveRuns.value = j.runs || [];
+    const exists = evalLiveRuns.value.some(
+      (run) => run.run_id === evalSelectedRunId.value);
+    if (selectFirst || !exists) {
+      evalSelectedRunId.value = evalLiveRuns.value[0]?.run_id || "";
+      await loadEvalLiveRun({ reset: true });
+    }
+    if (activePanel.value === "eval" && evalView.value === "live") {
+      startEvalLivePolling();
+    } else if (activePanel.value !== "eval" || evalView.value !== "live") {
+      stopEvalLivePolling();
+    }
+  } catch (e) {
+    evalJobError.value = "在线运行读取失败：" + e.message;
+  } finally {
+    evalLiveLoading.value = false;
+  }
+}
+
+async function loadEvalLiveRun({ reset = false } = {}) {
+  const runId = evalSelectedRunId.value;
+  if (!runId) {
+    evalSelectedRun.value = null;
+    evalLiveEvents.value = [];
+    evalLiveNextSeq.value = 0;
+    return;
+  }
+  if (reset) {
+    evalLiveEvents.value = [];
+    evalLiveNextSeq.value = 0;
+  }
+  try {
+    await ensureIdentity();
+    const r = await fetch(
+      `/eval/live/runs/${encodeURIComponent(runId)}?after_seq=${evalLiveNextSeq.value}`,
+      { headers: authHeaders(), cache: "no-store" },
+    );
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.detail || ("HTTP " + r.status));
+    evalJobError.value = "";
+    evalSelectedRun.value = j.run || null;
+    const known = new Set(evalLiveEvents.value.map((event) => event.seq));
+    for (const event of j.events || []) {
+      if (!known.has(event.seq)) evalLiveEvents.value.push(event);
+    }
+    evalLiveNextSeq.value = Number(j.next_seq || evalLiveNextSeq.value) || 0;
+  } catch (e) {
+    evalJobError.value = "运行链路读取失败：" + e.message;
+  }
+}
+
+function startEvalLivePolling() {
+  if (evalLiveTimer) return;
+  let idleTick = 0;
+  evalLiveTimer = setInterval(async () => {
+    if (activePanel.value !== "eval" || evalView.value !== "live") {
+      stopEvalLivePolling();
+      return;
+    }
+    if (evalActiveRunCount.value === 0) {
+      idleTick += 1;
+      if (idleTick % 5 !== 0) return;
+      await loadEvalLiveRuns(false);
+      if (evalActiveRunCount.value > 0 && evalSelectedRunId.value) {
+        await loadEvalLiveRun({ reset: true });
+      }
+      return;
+    }
+    idleTick = 0;
+    await loadEvalLiveRuns(false);
+    if (evalSelectedRunId.value) await loadEvalLiveRun();
+  }, 1500);
+}
+
+async function selectEvalLiveRun(runId) {
+  if (!runId || runId === evalSelectedRunId.value) return;
+  evalSelectedRunId.value = runId;
+  await loadEvalLiveRun({ reset: true });
+  if (evalSelectedRunActive.value) startEvalLivePolling();
+}
+
+async function toggleEval() {
+  activePanel.value = activePanel.value === 'eval' ? null : 'eval';
+  if (activePanel.value !== "eval") {
+    stopEvalPolling();
+    stopEvalLivePolling();
+    return;
+  }
+  await refreshEvalJob();
+  if (evalView.value === "dashboard") await refreshEvalDashboardStatus();
+  if (evalView.value === "trace") await loadEvalTrace();
+  if (evalView.value === "live") await loadEvalLiveRuns(true);
+  if (evalJob.value?.active) startEvalPolling();
+}
+
+async function selectEvalView(view) {
+  const next = ["trace", "live"].includes(view) ? view : "dashboard";
+  if (evalView.value === next) return;
+  evalView.value = next;
+  evalFrameLoaded.value = false;
+  evalFrameKey.value += 1;
+  if (next === "dashboard") await refreshEvalDashboardStatus();
+  if (next === "trace") await loadEvalTrace();
+  if (next === "live") await loadEvalLiveRuns(true);
+  else stopEvalLivePolling();
+}
+
+async function reloadEval() {
+  if (evalView.value === "live") {
+    await loadEvalLiveRuns(false);
+    await loadEvalLiveRun();
+    return;
+  }
+  if (evalView.value === "trace") {
+    await loadEvalTrace();
+    return;
+  }
+  evalFrameLoaded.value = false;
+  await refreshEvalDashboardStatus();
+  evalFrameKey.value += 1;
+}
+
+function openEvalWindow() {
+  const target = evalView.value === "trace" ? evalTraceUrl.value : evalDashboardUrl;
+  if (!target || target === "about:blank") return;
+  window.open(target, "_blank", "noopener,noreferrer");
+}
+
+async function runEval() {
+  if (evalJobBusy.value || evalJob.value?.active) return;
+  evalJobBusy.value = true;
+  evalJobError.value = "";
+  try {
+    await ensureIdentity();
+    const r = await fetch("/eval/run", {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ suite: "all" }),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.detail || ("HTTP " + r.status));
+    evalJob.value = j;
+    startEvalPolling();
+  } catch (e) {
+    evalJobError.value = "评测启动失败：" + e.message;
+  } finally {
+    evalJobBusy.value = false;
   }
 }
 
@@ -2878,6 +3561,14 @@ function forgetToken() {
   userId.value = "";
   username.value = "";
   identityPromise = null;
+  questionCard.value = null;
+  parkedCards.value = [];
+  stopEvalPolling();
+  stopEvalLivePolling();
+  Object.entries(socks).forEach(([cid, socket]) => {
+    try { socket.close(); } catch (_) { /* noop */ }
+    delete socks[cid];
+  });
   loginView.value = true;              // 凭证没了就回登录页
 }
 
@@ -2996,11 +3687,38 @@ const planModal = ref(null);
 
 // 「选区改」编辑器：只在成片卡带命中表时才开（图形科普片那条路的产物才有这张表）。
 const motionEditor = ref(null);
+const voiceRetryBusy = ref({});
+const voiceRetryMsg = ref({});
 function openMotionEditor(card) {
   if (!card || !card.hitmap || !card.artifactId) return;
   motionEditor.value = card;
 }
 function closeMotionEditor() { motionEditor.value = null; }
+async function retryVoiceCard(card) {
+  const filmId = card?.filmId;
+  if (!filmId || voiceRetryBusy.value[filmId]) return;
+  voiceRetryBusy.value = { ...voiceRetryBusy.value, [filmId]: true };
+  voiceRetryMsg.value = { ...voiceRetryMsg.value, [filmId]: "正在重配失败镜并替换音轨…" };
+  try {
+    await ensureIdentity();
+    const r = await fetch(`/films/${encodeURIComponent(filmId)}/voice/retry`, {
+      method: "POST", headers: authHeaders(),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.detail || ("HTTP " + r.status));
+    if (j.media_url) card.url = playableMediaUrl(j.media_url);
+    if (j.duration) card.duration = j.duration;
+    card.voiceFailed = j.failed_shots || [];
+    voiceRetryMsg.value = {
+      ...voiceRetryMsg.value,
+      [filmId]: j.changed ? "已替换音轨，播放器已切到新成片。" : (j.message || "没有需要重配的镜头。"),
+    };
+  } catch (e) {
+    voiceRetryMsg.value = { ...voiceRetryMsg.value, [filmId]: "重配失败：" + e.message };
+  } finally {
+    voiceRetryBusy.value = { ...voiceRetryBusy.value, [filmId]: false };
+  }
+}
 // 局部改出来的新版本也是一张成片卡：推进消息流，刷新后由 /convs/{id}/messages 重放接手续。
 function onMotionPatched(p) {
   const cid = active.value;
@@ -3143,6 +3861,43 @@ function restoreParkedCard() {
   if (next) questionCard.value = next;
 }
 
+// 审批卡只能对应当前仍在 awaiting_approval 的 run。
+// 服务端进入 running/completed/cancelled，或会话已经没有任何在途 run 时，
+// 这里负责撤掉可见卡、清掉同会话的过期让位卡，并把消息流里的审批气泡封口。
+function invalidateApprovalCard(cid, runId = "", { clearParked = false } = {}) {
+  const owner = String(cid || active.value || "");
+  const wanted = String(runId || "");
+  const current = questionCard.value;
+  const currentRun = String(current?.run_id || current?.approval?.run_id || "");
+  const shouldClose = !!current?.approval
+    && (!wanted || !currentRun || currentRun === wanted);
+
+  if (clearParked) {
+    parkedCards.value = parkedCards.value.filter((card) => {
+      if (!card?.approval) return true;
+      const parkedRun = String(card.run_id || card.approval.run_id || "");
+      return !(!wanted || !parkedRun || parkedRun === wanted);
+    });
+  }
+
+  if (!shouldClose) return false;
+  if (owner) {
+    for (const row of msgs(owner)) {
+      if (row.kind !== "approval" || !row.card) continue;
+      const rowRun = String(row.card.run_id || "");
+      if (wanted && rowRun && rowRun !== wanted) continue;
+      row.state = "done";
+      row.card.state = "expired";
+      row.card.decision = "expired";
+      row.card.decision_label = "任务已结束";
+      row.card.error = "";
+    }
+  }
+  questionCard.value = null;
+  restoreParkedCard();
+  return true;
+}
+
 const RECOMMEND_LABEL = "推荐";
 
 // 把一道题整理成一页：选项统一成 {index, key, label, description, recommended}
@@ -3267,10 +4022,67 @@ function qPrev() {
 }
 
 function qClose() {
-  // 收起弹窗不等于放弃：挂起状态在服务端，刷新或重连后会重新弹出来
+  // 审批卡代表服务端正在 await_approval；只清前端会让新消息一直被挡。
+  // 「关闭」在这里必须真的取消等待，不能留下一个看不见的锁。
+  if (questionCard.value && questionCard.value.approval) {
+    void qCancelApproval();
+    return;
+  }
   questionCard.value = null;
   // 这张是被别的卡顶掉后一直等着的？用户主动关掉当前这张，就把它还回来。
   restoreParkedCard();
+}
+
+async function qCancelApproval() {
+  const c = questionCard.value;
+  if (!c || !c.approval || c.submitting) return;
+  const runId = String(c.run_id || c.approval.run_id || "");
+  const cid = active.value;
+  if (!runId) {
+    c.error = "没有可取消的 run_id";
+    return;
+  }
+  c.submitting = true;
+  c.error = "";
+  try {
+    await ensureIdentity();
+    const r = await fetch(`/runs/${encodeURIComponent(runId)}/cancel`, {
+      method: "POST", headers: authHeaders(),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      if ((r.status === 404 || r.status === 409)
+          && invalidateApprovalCard(cid, runId, { clearParked: true })) {
+        return;
+      }
+      throw new Error(j.detail || ("HTTP " + r.status));
+    }
+    if (c.approval) {
+      c.approval.state = "dismissed";
+      c.approval.decision = "cancelled";
+      c.approval.decision_label = "取消等待";
+    }
+    if (cid) {
+      const entry = [...msgs(cid)].reverse().find((m) => (
+        m.kind === "approval" && m.card && m.card.run_id === runId
+      ));
+      if (entry) {
+        entry.state = "done";
+        entry.card.state = "dismissed";
+        entry.card.decision = "cancelled";
+        entry.card.decision_label = "取消等待";
+      }
+      busy[cid] = null;
+      stopping[cid] = false;
+    }
+    questionCard.value = null;
+    restoreParkedCard();
+    scrollDown();
+  } catch (e) {
+    c.error = String(e && e.message ? e.message : e);
+  } finally {
+    c.submitting = false;
+  }
 }
 
 function qFullscreen() {
@@ -3392,6 +4204,22 @@ function approvalBubble(cid, src) {
     error: "",
   };
   const list = msgs(cid);
+  const existing = [...list].reverse().find((m) => (
+    m.kind === "approval" && m.card && card.run_id
+    && m.card.run_id === card.run_id
+    && !["decided", "expired", "dismissed"].includes(m.card.state)
+  ));
+  if (existing) {
+    existing.text = card.reason;
+    existing.state = "waiting";
+    existing.card.calls = card.calls;
+    existing.card.reason = card.reason;
+    existing.card.fallback_options = card.fallback_options;
+    existing.card.error = "";
+    existing.card.state = "asking";
+    askQuestionCard(src, existing.card.run_id, src.run_id);
+    return existing;
+  }
   // text 不能省：消息列表的模板没有 kind==='approval' 的专门分支，这条会落到默认
   // 的富文本分支，而那个解析器读 undefined.length 会抛 TypeError，
   // 一抛就把整条消息流的这次更新中断掉（表现：挂起气泡根本不出现）。
@@ -3428,7 +4256,15 @@ async function decideApproval(card, decision, answers) {
       body: JSON.stringify({ decision, message: detail || label, answers: answers || [] }),
     });
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(j.detail || ("HTTP " + r.status));
+    if (!r.ok) {
+      // 双标签页、取消与确认竞态都会走到这里。任务已经离开待审批状态时，
+      // 正确处理是撤掉旧卡，而不是把 409 原文留在界面上继续可点。
+      if ((r.status === 404 || r.status === 409)
+          && invalidateApprovalCard(cid, card.run_id, { clearParked: true })) {
+        return;
+      }
+      throw new Error(j.detail || ("HTTP " + r.status));
+    }
     card.state = "decided";
     card.decision = decision;
     card.decision_label = label;
@@ -3439,7 +4275,6 @@ async function decideApproval(card, decision, answers) {
     }
     // 清掉这个会话的「已补弹」标记：答完之后同一道题若被重新问到（换一版/重试），
     // 冷启动兜底还要能把它补出来，不能被上面的去重挡住。
-    delete askedCards[cid];
     msgs(cid).push({ role: "user", text: detail || label, state: "done", attachments: [] });
     busy[cid] = j.run_id || card.run_id || null;
     scrollDown();
@@ -3671,10 +4506,33 @@ const RENDER_STAGE_TEXT = {
   queued: "排队中", preparing: "准备素材", compositing: "合成画面",
   rendering: "渲染画面", encoding: "编码输出", mixing: "混音",
   subtitle: "上字幕", done: "已完成", failed: "失败",
+  plan: "生成分镜", voice: "校验旁白", scenes: "逐镜写画面",
+  audit: "逐镜质检", audio: "合成音轨", render: "渲染成片",
+  mux: "合成音轨", upload: "上传成片", preview: "预览已生成",
+  plan_failed: "分镜生成失败", voice_failed: "旁白校验失败",
+  scenes_failed: "画面生成失败", audit_failed: "质检失败",
+  render_failed: "渲染失败", preview_failed: "预览生成失败",
 };
 
 function renderStageText(v) {
   return RENDER_STAGE_TEXT[v.stage] || RENDER_STAGE_TEXT[v.status] || "渲染中";
+}
+
+const VIDEO_PROGRESS_RANGES = {
+  plan: [0, 8], voice: [8, 18], scenes: [18, 70], audit: [70, 84],
+  audio: [84, 88], render: [88, 96], mux: [96, 98], upload: [98, 100],
+};
+
+function videoProgressPercent(p) {
+  const stage = String(p.stage || "").replace(/_failed$/, "");
+  const range = VIDEO_PROGRESS_RANGES[stage];
+  const done = Number(p.done);
+  const total = Number(p.total);
+  if (range && total > 0 && Number.isFinite(done)) {
+    const ratio = Math.max(0, Math.min(1, done / total));
+    return Math.round((range[0] + (range[1] - range[0]) * ratio) * 10) / 10;
+  }
+  return Number(p.percent) || 0;
 }
 
 function isRenderPoll(name) {
@@ -3723,15 +4581,19 @@ function touchRender(cid, v) {
   if (!bar) {
     msgs(cid).push({
       role: "assistant", kind: "render", state: "running",
-      artifact_id: v.artifact_id || "", percent: 0, stage: "", error: "", polling: false,
+      artifact_id: v.artifact_id || "", percent: 0, stage: "",
+      message: "", error: "", polling: false,
     });
     const list = msgs(cid);
     bar = list[list.length - 1];
     scrollDown();
   }
   if (v.artifact_id && !bar.artifact_id) bar.artifact_id = v.artifact_id;
+  if (v.message !== undefined) bar.message = v.message;
   if (v.status === "done") {
-    bar.state = "done"; bar.percent = 100; bar.stage = "done";
+    bar.state = "done"; bar.percent = 100;
+    if (v.stage) bar.stage = v.stage;
+    else if (bar.stage !== "preview") bar.stage = "done";
     return bar;
   }
   if (v.status === "failed") {
@@ -3795,6 +4657,10 @@ function onFrame(cid, p) {
       msgs(cid).push(cur);
       streamCur[cid] = cur;
     }
+    if (cur.placeholder) {
+      cur.text = "";
+      cur.placeholder = false;
+    }
     cur.text += p.text || "";
     scrollDown();
   } else if (p.type === "stream_end") {
@@ -3812,6 +4678,7 @@ function onFrame(cid, p) {
     if (cur) {
       cur.text = p.answer ?? cur.text;
       cur.state = "done";
+      cur.placeholder = false;
     } else if (last && last.role === "assistant" && last.state !== "error") {
       // 最后一条助手气泡就是本轮流式输出：用 answer 定稿，绝不另起一条重复的。
       last.text = p.answer ?? last.text;
@@ -3823,6 +4690,7 @@ function onFrame(cid, p) {
     const pendingAudit = p.run_id ? runAudit[p.run_id] : currentAudit(cid);
     busy[cid] = null;
     stopping[cid] = false;
+    invalidateApprovalCard(cid, p.run_id || "", { clearParked: true });
     if (wasStopping) offerResumeIfInterrupted(cid);
     // 对账只观测：答复定稿后把「计划外 / 未履行 + 偏离理由」作为一条角标补进流里，
     // 与刷新后从 qa.parts 重放出来的那一条同形（历史与实时看到同一份结论）。
@@ -3839,6 +4707,10 @@ function onFrame(cid, p) {
     // 把按钮收成「正在停」。终态那句话与「继续」按钮都等随后的 answer 帧——
     // 在这里就清 busy 会让用户以为已经停了，接着发的新消息反而排在还没停的那条后面。
     if (busy[cid] && p.run_id && p.run_id !== busy[cid]) return;
+    closeRenderBar(cid, {
+      state: "error", stage: "failed", error: "任务已停止",
+    });
+    invalidateApprovalCard(cid, p.run_id || "", { clearParked: true });
     stopping[cid] = true;
   } else if (p.type === "media") {
     // 成片回投：MediaCardHook 从 render_video 工具结果捕获 media_url → 播放卡片
@@ -3847,14 +4719,34 @@ function onFrame(cid, p) {
     msgs(cid).push({
       role: "assistant", kind: "media", state: "done",
       text: p.title || "成片已渲染",
-      url: p.media_url, duration: p.duration, evidence: p.evidence || [],
+      url: playableMediaUrl(p.media_url), duration: p.duration, evidence: p.evidence || [],
       // 「选区改」的开关：判据从产物里带出来（只有图形科普片那条路的终态带命中表），
       // 不由前端猜——按钮摆上去点了却 404，等于骗用户这一版能选着改。
       artifactId: p.artifact_id, hitmap: !!p.hitmap,
+      filmId: p.film_id || "", voiceFailed: p.voice_failed_shots || [],
     });
     scrollDown();
     if (cid === active.value) {
       activePanel.value = 'timeline';
+    }
+  } else if (p.type === "video_progress") {
+    // 短视频工具内部的阶段回调：分镜、写镜、质检、音频、渲染都走同一条进度条。
+    if (busy[cid] && p.run_id && p.run_id !== busy[cid]) return;
+    const stage = String(p.stage || "");
+    const failed = p.failed === true || stage === "failed" || stage.endsWith("_failed");
+    if (failed) {
+      touchRender(cid, {
+        status: "failed", stage, error: p.message || "短片生成失败",
+      });
+    } else if (stage === "preview" || stage === "done") {
+      touchRender(cid, {
+        status: "done", stage, percent: 100, message: p.message || "",
+      });
+    } else {
+      touchRender(cid, {
+        status: "running", stage, percent: videoProgressPercent(p),
+        message: p.message || "",
+      });
     }
   } else if (p.type === "tool_call") {
     if (busy[cid] && p.run_id && p.run_id !== busy[cid]) return;
@@ -3943,23 +4835,9 @@ function onFrame(cid, p) {
     // HITL 审批：撞上需人工确认的工具，弹审批卡等用户批准/拒绝
     if (cid !== active.value) return;
     if (busy[cid] && p.run_id && p.run_id !== busy[cid]) return;
-    // **按题去重**——这就是「同一道题弹好几次」的成因。
-    //
-    // 服务端每次挂起只发一帧审批（已核对库里的链：每道题只问一次），
-    // 但这条帧会进会话缓冲，**每次重连都带 ``replayed: true`` 重放一次**
-    // （见 connection_manager 的缓冲说明）。上面只对 ``answer`` 帧做了去重，
-    // 审批帧漏了，于是重连一次就再弹一次同一道题。
-    //
-    // 判据是「这个 run + 这道题」的签名。**不看 replayed 也去重**：
-    // 后端每道题只问一次，所以同一签名再进来必然是重放——统一拦掉更稳，
-    // 也顺带挡住任何重复投递。用户答完时 `decideApproval` 会清这个集合，
-    // 所以「换一版后同一道题被重新问到」仍然弹得出来。
-    const apSig = `${String(p.run_id || "")}\u0000${
-      String((p.ask && p.ask.title) || p.reason || "")}`;
-    const seenAp = askedCards[cid] || new Set();
-    if (seenAp.has(apSig)) return;
-    seenAp.add(apSig);
-    askedCards[cid] = seenAp;
+    // approvalBubble 自己按 run_id 复用已有气泡并补回提问卡。
+    // 不再用跨重连的 seen 集合，否则会把“服务端仍在等待、界面却没显示”的任务
+    // 永久藏起来，最后表现成所有新消息都被“请先确认”挡住。
     approvalBubble(cid, p);
   } else if (p.type === "plan") {
     // 候选计划：一张卡一条消息，等待用户在卡上点确认（服务端把这一份也存进了指针行）
@@ -3988,18 +4866,20 @@ function onFrame(cid, p) {
 
 async function send() {
   let text = draft.value.trim();
-  const shown = text;            // 界面上显示原文；前缀只发给模型，不污染对话
+  const shown = text;
   const cid = await ensureActive();
   const atts0 = atts(cid).slice();
   if (!text && !atts0.length) return;
-  // 全自动：告诉模型别先给分镜。默认（preview）什么都不加——SKILL.md 里
-  // 已经规定"默认先出分镜、用户确认后再出片"，所以默认这条路不需要额外指令。
-  if (filmMode.value === "auto" && text) {
-    text = "【全自动：不用给我看分镜，直接出片】\n" + text;
-  }
+  // 控制开关走结构化字段；绝不把 UI 指令拼进用户原话。
+  const goStraight = filmMode.value === "auto";
 
   ensureSocket(cid);
   msgs(cid).push({ role: "user", text: shown, state: "done", attachments: atts0 });
+  const waiting = {
+    role: "assistant", text: "正在理解意图…", state: "streaming", placeholder: true,
+  };
+  msgs(cid).push(waiting);
+  streamCur[cid] = waiting;
   const conv = convs.value.find((c) => c.id === cid);
   if (conv && conv.title === "新对话") {
     conv.title = (shown || atts0[0].filename).slice(0, 18);
@@ -4007,6 +4887,7 @@ async function send() {
   }
   draft.value = "";
   pending[cid] = [];
+  savePending(cid);
   scrollDown();
   try {
     await ensureIdentity();
@@ -4016,16 +4897,24 @@ async function send() {
       body: JSON.stringify({
         conversation_id: cid, message: text,
         attachments: atts0.map((a) => a.material_id),
-        // 只有一个入口：一句话进来，技能和节点由助手自己找。不传 mode 以外的
-        // 任何「选择」——风格、是否直出都由服务端按这句话自己判断。
+        // 一句话进来，技能和节点由助手自己找。go_straight 只影响本轮出片策略，
+        // 不进入用户原话；没有明确创作意图时，服务端仍未只读。
         mode: "auto",
+        go_straight: goStraight,
       }),
     });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.detail || ("HTTP " + r.status));
-    if (j.run_id) busy[cid] = j.run_id;
+    if (j.run_id) {
+      busy[cid] = j.run_id;
+      if (goStraight) setFilmMode("preview");
+    }
   } catch (e) {
-    msgs(cid).push({ role: "assistant", text: "投递失败：" + e.message, state: "error" });
+    waiting.text = "投递失败：" + e.message;
+    waiting.state = "error";
+    waiting.placeholder = false;
+    streamCur[cid] = null;
+    scrollDown();
   }
 }
 
@@ -4079,14 +4968,49 @@ const cancelling = ref(false);  // 按了「取消」但正在飞的那一片还
 const uploadChunkedPath = ref(false);  // 只有分片路径有会话可作废，小文件单请求没有
 const dragOver = ref(false);
 const pending = reactive({});   // convId -> [{material_id, filename, kind, url, bytes, duration}]
+const PENDING_ATTACHMENTS_KEY = "ca.pendingAttachments";
+
+function _pendingStore() {
+  try {
+    const got = JSON.parse(localStorage.getItem(PENDING_ATTACHMENTS_KEY) || "{}");
+    return got && typeof got === "object" && !Array.isArray(got) ? got : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function loadPending(cid) {
+  const rows = _pendingStore()[cid];
+  return Array.isArray(rows)
+    ? rows.filter((x) => x && x.material_id).map((x) => ({
+        material_id: x.material_id, filename: x.filename || x.material_id,
+        kind: x.kind || "", url: x.url || "", bytes: x.bytes || 0,
+        duration: x.duration || 0,
+      }))
+    : [];
+}
+
+function savePending(cid) {
+  try {
+    const all = _pendingStore();
+    all[cid] = atts(cid).map((x) => ({
+      material_id: x.material_id, filename: x.filename, kind: x.kind,
+      url: x.url || "", bytes: x.bytes || 0, duration: x.duration || 0,
+    }));
+    localStorage.setItem(PENDING_ATTACHMENTS_KEY, JSON.stringify(all));
+  } catch (_) {
+    // 隐私模式/存储已满时只保留内存态，不阻断发送。
+  }
+}
 
 function atts(cid) {
-  if (!pending[cid]) pending[cid] = [];
+  if (!pending[cid]) pending[cid] = loadPending(cid);
   return pending[cid];
 }
 
 function removeAtt(cid, i) {
   atts(cid).splice(i, 1);
+  savePending(cid);
 }
 
 const KIND_ICON = { video: "🎬", audio: "🎵", image: "🖼" };
@@ -4440,8 +5364,8 @@ async function jsonOf(res) {
   return j;
 }
 
-async function uploadWhole(f, cid) {
-  const q = new URLSearchParams({ conversation_id: cid, filename: f.name });
+async function uploadWhole(f, cid, origin) {
+  const q = new URLSearchParams({ conversation_id: cid, filename: f.name, origin });
   wholeUploadCtrl = new AbortController();
   try {
     return await jsonOf(await fetch("/upload?" + q.toString(),
@@ -4488,8 +5412,10 @@ async function postComplete(uploadId, digests) {
 }
 
 /** 分片上传一条素材；返回 {j, resumed, had_parts, verified}。 */
-async function uploadChunked(f, cid) {
-  const q = new URLSearchParams({ conversation_id: cid, filename: f.name, size: String(f.size) });
+async function uploadChunked(f, cid, origin) {
+  const q = new URLSearchParams({
+    conversation_id: cid, filename: f.name, size: String(f.size), origin,
+  });
   let v = await jsonOf(await fetch("/upload/init?" + q.toString(),
     { method: "POST", headers: authHeaders() }));
   activeUploadId.value = v.upload_id;
@@ -4550,47 +5476,63 @@ async function finishCancel() {
   return cleaned;
 }
 
-async function uploadOne(f, cid) {
+async function uploadOne(f, cid, { attach = true } = {}) {
+  let ok = false;
+  let error = "";
+  let material = null;
   uploading.value = f.name;
   uploadPercent.value = 0;
   cancelWanted = false;
   cancelling.value = false;
   const chunked = f.size >= CHUNK_MIN_BYTES;
+  const origin = attach ? "chat" : "library";
   uploadChunkedPath.value = chunked;
   try {
     await ensureIdentity();
     let j, resumed = false, had = 0, verified = 0;
     if (!chunked) {
-      j = await uploadWhole(f, cid);
+      j = await uploadWhole(f, cid, origin);
     } else {
-      const r = await uploadChunked(f, cid);
+      const r = await uploadChunked(f, cid, origin);
       j = r.j; resumed = r.resumed; had = r.had; verified = r.verified;
     }
     uploadPercent.value = 100;
-    atts(cid).push({
-      material_id: j.material_id, filename: j.filename, kind: j.kind,
-      url: j.url, bytes: j.bytes, duration: j.duration,
-    });
-    if (resumed && had) {
-      msgs(cid).push({ role: "assistant", text: `续传上了：服务端已有 ${had} 片，只补了剩下的`, state: "done" });
-    }
-    const chk = verified ? `，${verified} 片内容与本地摘要逐片核对过` : "";
-    msgs(cid).push({
-      role: "assistant",
-      text: `素材已就绪：${j.filename}（${fmtSize(j.bytes)}${chk}）`
-        + (active.value !== cid ? "，回到本会话后随消息附上" : ""),
-      state: "done",
-    });
-  } catch (e) {
-    if (cancelWanted) {
-      const n = await finishCancel();
+    material = j;
+    if (attach) {
+      atts(cid).push({
+        material_id: j.material_id, filename: j.filename, kind: j.kind,
+        url: j.url, bytes: j.bytes, duration: j.duration,
+      });
+      savePending(cid);
+      if (resumed && had) {
+        msgs(cid).push({
+          role: "assistant",
+          text: `续传上了：服务端已有 ${had} 片，只补了剩下的`,
+          state: "done",
+        });
+      }
+      const chk = verified ? `，${verified} 片内容与本地摘要逐片核对过` : "";
       msgs(cid).push({
         role: "assistant",
-        text: `已取消上传：${f.name} — `
-          + (n ? `服务端已传的 ${n} 片分片已删除` : "还没有分片落到服务端，桶里无残留"),
+        text: `素材已就绪：${j.filename}（${fmtSize(j.bytes)}${chk}）`
+          + (active.value !== cid ? "，回到本会话后随消息附上" : ""),
         state: "done",
       });
-    } else {
+    }
+    ok = true;
+  } catch (e) {
+    error = e.message;
+    if (cancelWanted) {
+      const n = await finishCancel();
+      if (attach) {
+        msgs(cid).push({
+          role: "assistant",
+          text: `已取消上传：${f.name} — `
+            + (n ? `服务端已传的 ${n} 片分片已删除` : "还没有分片落到服务端，桶里无残留"),
+          state: "done",
+        });
+      }
+    } else if (attach) {
       msgs(cid).push({
         role: "assistant",
         text: "上传失败：" + f.name + " — " + e.message
@@ -4605,67 +5547,89 @@ async function uploadOne(f, cid) {
     cancelling.value = false;
     cancelWanted = false;
     activeUploadId.value = "";
-    scrollDown();
+    if (attach) scrollDown();
   }
+  return { ok, error, material };
+}
+
+async function uploadFiles(files, { attach = true } = {}) {
+  if (!files.length) return { total: 0, ok: 0, failures: [], items: [] };
+  if (uploading.value) {
+    return {
+      total: files.length, ok: 0, items: [],
+      failures: [{ name: "", error: "已有上传任务在进行，请等待当前任务结束或先取消。" }],
+    };
+  }
+  const cid = await ensureActive();
+  ensureSocket(cid);
+  let ok = 0;
+  const failures = [];
+  const items = [];
+  for (const f of files) {   // 大文件顺序传，避免互抢带宽
+    const result = await uploadOne(f, cid, { attach });
+    if (result.ok) {
+      ok += 1;
+      items.push(result.material);
+    }
+    else failures.push({ name: f.name, error: result.error });
+  }
+  return { total: files.length, ok, failures, items };
 }
 
 async function onFiles(e) {
   const files = [...(e.target.files || [])];
   e.target.value = "";
-  const cid = await ensureActive();
-  ensureSocket(cid);
-  for (const f of files) await uploadOne(f, cid);   // 大文件顺序传，避免互抢带宽
+  await uploadFiles(files, { attach: true });
+}
+
+async function onLibraryFiles(e) {
+  const files = [...(e.target.files || [])];
+  e.target.value = "";
+  if (!files.length) return;
+  libraryUploadMsg.value = `正在上传 ${files.length} 个文件…`;
+  const got = await uploadFiles(files, { attach: false });
+  await loadMaterials();
+  const latestKind = got.items[got.items.length - 1]?.kind;
+  if (latestKind) libPicked.value.library = latestKind;
+  libraryUploadMsg.value = got.ok === got.total
+    ? `已上传并入库 ${got.ok} 个素材。`
+    : `上传完成 ${got.ok}/${got.total}。`
+      + (got.failures[0]?.error ? ` ${got.failures[0].name}：${got.failures[0].error}` : "");
+}
+
+function guardLibraryPick(e) {
+  if (uploading.value) e.preventDefault();
+}
+
+async function onLibraryDrop(e) {
+  if (uploading.value) {
+    libraryUploadMsg.value = "已有上传任务在进行，请等待当前任务结束或先取消。";
+    return;
+  }
+  const files = [...(e.dataTransfer?.files || [])];
+  if (!files.length) return;
+  libraryUploadMsg.value = `正在上传 ${files.length} 个文件…`;
+  const got = await uploadFiles(files, { attach: false });
+  await loadMaterials();
+  const latestKind = got.items[got.items.length - 1]?.kind;
+  if (latestKind) libPicked.value.library = latestKind;
+  libraryUploadMsg.value = got.ok === got.total
+    ? `已上传并入库 ${got.ok} 个素材。`
+    : `上传完成 ${got.ok}/${got.total}。`
+      + (got.failures[0]?.error ? ` ${got.failures[0].name}：${got.failures[0].error}` : "");
 }
 
 async function onDrop(e) {
-  const files = [...(e.dataTransfer?.files || [])];
-  if (!files.length) return;
-  const cid = await ensureActive();
-  ensureSocket(cid);
-  for (const f of files) await uploadOne(f, cid);
-}
-
-// ---- 链接取料：POST /fetch_media → 与 /upload 同一条待发附件通道，只多一个来源标记 ----
-const linkUrl = ref("");
-const linkOpen = ref(false);
-const fetchingLink = ref(false);
-const linkInput = ref(null);
-
-function toggleLink() {
-  linkOpen.value = !linkOpen.value;
-  if (linkOpen.value) nextTick(() => linkInput.value && linkInput.value.focus());
-}
-
-async function fetchLink() {
-  const url = linkUrl.value.trim();
-  if (!url || fetchingLink.value) return;
-  const cid = await ensureActive();
-  ensureSocket(cid);
-  fetchingLink.value = true;
-  try {
-    await ensureIdentity();
-    const r = await fetch("/fetch_media", {
-      method: "POST",
-      headers: authHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify({ conversation_id: cid, url }),
+  if (uploading.value) {
+    msgs(active.value).push({
+      role: "assistant", state: "error",
+      text: "已有上传任务在进行，请等待当前任务结束或先取消。",
     });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(j.detail || ("HTTP " + r.status));
-    atts(cid).push({
-      material_id: j.material_id, filename: j.filename, kind: j.kind,
-      url: j.url, bytes: j.bytes, duration: j.duration,
-    });
-    linkUrl.value = "";
-    linkOpen.value = false;
-    if (active.value !== cid) {
-      msgs(cid).push({ role: "assistant", text: `素材已就绪：${j.filename}（回到本会话后随消息附上）`, state: "done" });
-    }
-  } catch (e) {
-    msgs(cid).push({ role: "assistant", text: "链接取料失败：" + e.message, state: "error" });
-  } finally {
-    fetchingLink.value = false;
     scrollDown();
+    return;
   }
+  const files = [...(e.dataTransfer?.files || [])];
+  await uploadFiles(files, { attach: true });
 }
 
 // ---- 模型设置：双模型(主模型/判断模型)都由用户在页面上配，存进 PG 热读，不重启 ----
@@ -4707,6 +5671,16 @@ const memoryMsg = ref("");
 const memoryCompacting = ref("");   // 正在整理哪个分类（"*" = 全部）
 const memoryReport = ref(null);     // 最近一次整理的判决（null = 还没整理过）
 
+// Memory v2（Graphiti）：状态、最近事件、分项探针与单条详情。
+// 它与上面的旧 memories 表并存；页面不把两套记忆混成一个“总记忆”。
+const graphMemory = ref(null);
+const graphMemoryEvents = ref([]);
+const graphMemoryMsg = ref("");
+const graphMemoryBusy = ref("");
+const graphMemoryProbe = ref(null);
+const graphMemoryOpenId = ref("");
+const graphMemoryDetail = ref(null);
+
 async function loadSettings() {
   await ensureIdentity();
   const r = await fetch("/settings", { headers: authHeaders() });
@@ -4747,12 +5721,123 @@ async function toggleSettings() {
   // 不占 keyError——记忆读不到不该让整页设置看起来是坏的。
   memoryMsg.value = "";
   await loadMemories();
+  graphMemoryMsg.value = "";
+  graphMemoryProbe.value = null;
+  await loadGraphMemory();
   // 提示词清单一同拉一次：它是「哪句话在生效」的答案，与记忆一样属于
   // 「此前只有代码里能看到」的东西；失败同样只写进自己区块的回话。
   promptOpen.value = "";
   await loadPrompts();
   mcpSetMsg.value = "";
   await loadMcpAdmin();
+}
+
+// ---- Memory v2：项目事件账本 + Graphiti 同步观测 ----
+
+function graphMemoryModeLabel(mode) {
+  return ({
+    off: "关闭",
+    shadow: "影子写入",
+    read: "只读注入",
+    primary: "主记忆",
+  })[mode] || mode || "未知";
+}
+
+async function loadGraphMemory() {
+  try {
+    await ensureIdentity();
+    const [statusRes, eventsRes] = await Promise.all([
+      fetch("/memory/v2/status", { headers: authHeaders() }),
+      fetch("/memory/v2/events?limit=40", { headers: authHeaders() }),
+    ]);
+    const status = await statusRes.json().catch(() => ({}));
+    const events = await eventsRes.json().catch(() => ({}));
+    if (!statusRes.ok) throw new Error(status.detail || ("HTTP " + statusRes.status));
+    if (!eventsRes.ok) throw new Error(events.detail || ("HTTP " + eventsRes.status));
+    graphMemory.value = status;
+    graphMemoryEvents.value = events.events || [];
+    if (graphMemoryOpenId.value) {
+      const current = graphMemoryEvents.value.find(
+        (row) => row.id === graphMemoryOpenId.value);
+      if (!current) {
+        graphMemoryOpenId.value = "";
+        graphMemoryDetail.value = null;
+      }
+    }
+  } catch (e) {
+    graphMemoryMsg.value = "读不到项目记忆：" + e.message;
+  }
+}
+
+async function probeGraphMemory() {
+  if (graphMemoryBusy.value) return;
+  graphMemoryBusy.value = "probe";
+  graphMemoryMsg.value = "";
+  graphMemoryProbe.value = null;
+  try {
+    await ensureIdentity();
+    const r = await fetch("/memory/v2/check", {
+      method: "POST", headers: authHeaders(),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.detail || ("HTTP " + r.status));
+    graphMemoryProbe.value = j;
+    graphMemoryMsg.value = j.ok ? "三项连通性检查通过。" : "有检查项未通过，详情见下。";
+    await loadGraphMemory();
+  } catch (e) {
+    graphMemoryMsg.value = "连通性检查失败：" + e.message;
+  } finally {
+    graphMemoryBusy.value = "";
+  }
+}
+
+async function openGraphMemoryEvent(eventId) {
+  if (graphMemoryOpenId.value === eventId) {
+    graphMemoryOpenId.value = "";
+    graphMemoryDetail.value = null;
+    return;
+  }
+  graphMemoryOpenId.value = eventId;
+  graphMemoryDetail.value = null;
+  await loadGraphMemoryDetail(eventId);
+}
+
+async function loadGraphMemoryDetail(eventId) {
+  try {
+    await ensureIdentity();
+    const r = await fetch(`/memory/v2/events/${encodeURIComponent(eventId)}`, {
+      headers: authHeaders(),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.detail || ("HTTP " + r.status));
+    graphMemoryDetail.value = j.event || null;
+  } catch (e) {
+    graphMemoryMsg.value = "读不到事件详情：" + e.message;
+  }
+}
+
+async function retryGraphMemoryEvent(eventId) {
+  if (graphMemoryBusy.value) return;
+  graphMemoryBusy.value = eventId;
+  graphMemoryMsg.value = "";
+  try {
+    await ensureIdentity();
+    const r = await fetch(
+      `/memory/v2/events/${encodeURIComponent(eventId)}/retry`,
+      { method: "POST", headers: authHeaders() },
+    );
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.detail || ("HTTP " + r.status));
+    graphMemoryMsg.value = "已重新放回待同步队列。";
+    await loadGraphMemory();
+    if (graphMemoryOpenId.value === eventId) {
+      await loadGraphMemoryDetail(eventId);
+    }
+  } catch (e) {
+    graphMemoryMsg.value = "重试失败：" + e.message;
+  } finally {
+    graphMemoryBusy.value = "";
+  }
 }
 
 // ---- 记忆：查看 / 编辑 / 删除（后端 /memories，与 Agent 的 update_memory 同一张表）----
@@ -5143,7 +6228,9 @@ async function testSearchConn() {
 // /settings/image 与 /settings/image/test 两条路由后端已不再提供，前端留着只会打空。
 
 function newConv() {
+  convLoadEpoch += 1;
   const c = freshConv();
+  setFilmMode("preview");
   convs.value.unshift(c);
   histories[c.id] = [];
   parkedCards.value = [];
@@ -5153,7 +6240,28 @@ function newConv() {
 }
 
 async function dropConv(cid) {
-  if (convs.value.length === 1) return;
+  if (convs.value.length === 1) {
+    alert("至少保留一个会话。");
+    return;
+  }
+  if (busy[cid] || stopping[cid]) {
+    alert("任务仍在运行或正在停止，请先停止任务再删除会话。");
+    return;
+  }
+  if (!confirm("删除这个会话？历史记录、执行轨迹和未归档工作区会一起删除，且不可恢复。")) {
+    return;
+  }
+  try {
+    await ensureIdentity();
+    const r = await fetch("/convs/" + encodeURIComponent(cid), {
+      method: "DELETE", headers: authHeaders(),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.detail || ("HTTP " + r.status));
+  } catch (e) {
+    alert("这册没删掉：" + e.message);
+    return;
+  }
   if (socks[cid]) {
     try { socks[cid].close(); } catch (_) { /* noop */ }
     delete socks[cid];
@@ -5166,14 +6274,8 @@ async function dropConv(cid) {
     openRun.value = null;
   }
   dropRunHistoryOf(cid);
-  if (active.value === cid) active.value = convs.value[0].id;
-  try {
-    const r = await fetch("/convs/" + encodeURIComponent(cid), {
-      method: "DELETE", headers: authHeaders(),
-    });
-    if (!r.ok) throw new Error("HTTP " + r.status);
-  } catch (e) {
-    msgs(active.value).push({ role: "assistant", text: `这册没删掉（${cid}）：${e.message}`, state: "error" });
+  if (active.value === cid) {
+    await openConv(convs.value[0].id);
   }
 }
 
@@ -5189,17 +6291,27 @@ onMounted(() => {
   // 风格包要**一进来就拉**：入口那个下拉只列 `kind=style`，等用户打开工具库
   // 才加载的话，第一次进页面根本看不到「剪影年轮」。
   ensureIdentity().catch(() => {}).then(loadSkillsAdmin);
+  // 审批卡看门狗：低频只读对账，补回丢失的一次性 WebSocket 审批帧。
+  approvalSyncTimer = setInterval(() => {
+    if (active.value) syncActiveApproval(active.value);
+  }, 4000);
 });
-onBeforeUnmount(() => Object.values(socks).forEach((s) => s.close && s.close()));
+onBeforeUnmount(() => {
+  if (approvalSyncTimer) clearInterval(approvalSyncTimer);
+  stopEvalPolling();
+  stopEvalLivePolling();
+  revokeEvalTrace();
+  Object.values(socks).forEach((s) => s.close && s.close());
+});
 </script>
 
 <template>
   <!-- 登录/注册门禁:登录成功才进入主界面 -->
   <div v-if="loginView" class="login-mask">
     <div class="login-card">
-      <div class="seal login-seal"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.24 12.24a6 6 0 0 0-8.49-8.49L5 10.5V19h8.5z"/><line x1="16" y1="8" x2="2" y2="22"/><line x1="17.5" y1="15" x2="9" y2="15"/></svg></div>
-      <h1>智能创作助手</h1>
-      <p class="login-sub">一句话驱动「查资料 → 写文案 → 剪视频 → 出片」</p>
+      <div class="seal login-seal"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4H5a1 1 0 0 0-1 1v4"/><path d="M15 4h4a1 1 0 0 1 1 1v4"/><path d="M20 15v4a1 1 0 0 1-1 1h-4"/><path d="M9 20H5a1 1 0 0 1-1-1v-4"/><path d="m10 8.8 6 3.2-6 3.2 1.5-3.2L10 8.8Z" fill="currentColor" stroke="none"/></svg></div>
+      <h1>FramePilot</h1>
+      <p class="login-sub">AI Video Agent · 视频创作工作台</p>
       <input v-model.trim="loginForm.username" placeholder="用户名（中英文/数字/_ -）"
              autocomplete="username" @keyup.enter="submitAuth" />
       <input v-model="loginForm.password" type="password" placeholder="密码（至少 6 位）"
@@ -5224,21 +6336,22 @@ onBeforeUnmount(() => Object.values(socks).forEach((s) => s.close && s.close()))
       <button v-if="!railOpen" class="rail-open-btn" title="展开卷宗栏"
               @click="toggleRail">»</button>
       <div class="brand">
-        <div class="seal"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.24 12.24a6 6 0 0 0-8.49-8.49L5 10.5V19h8.5z"/><line x1="16" y1="8" x2="2" y2="22"/><line x1="17.5" y1="15" x2="9" y2="15"/></svg></div>
+        <div class="seal"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4H5a1 1 0 0 0-1 1v4"/><path d="M15 4h4a1 1 0 0 1 1 1v4"/><path d="M20 15v4a1 1 0 0 1-1 1h-4"/><path d="M9 20H5a1 1 0 0 1-1-1v-4"/><path d="m10 8.8 6 3.2-6 3.2 1.5-3.2L10 8.8Z" fill="currentColor" stroke="none"/></svg></div>
         <div class="brand-text">
-          <b>智能创作助手</b>
-          <span>纸上创作台</span>
+          <b>FramePilot</b>
+          <span>AI Video Agent</span>
         </div>
         <button class="rail-toggle" title="收起卷宗栏" @click="toggleRail">«</button>
       </div>
 
-      <button class="new" @click="newConv"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg><span class="lbl"> 开一册新卷</span></button>
+      <button class="new" title="新建对话" @click="newConv"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg><span class="lbl">新建对话</span></button>
 
       <div class="rail-btns">
-        <button class="help" :class="{ on: activePanel === 'library' }" @click="toggleLibrary"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg> 素材库</button>
-        <button class="help" :class="{ on: activePanel === 'bgm' }" @click="toggleBgm"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg> 音乐库</button>
-        <button class="help" :class="{ on: activePanel === 'textlib' }" @click="toggleTextLib"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><path d="M4 7V4h16v3"/><line x1="9" y1="20" x2="15" y2="20"/><line x1="12" y1="7" x2="12" y2="20"/></svg> 文字库</button>
-        <button class="help" :class="{ on: activePanel === 'tools' }" @click="toggleHelp"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg> 工具库</button>
+        <button class="help" title="素材库" :class="{ on: activePanel === 'library' }" @click="toggleLibrary"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg> 素材库</button>
+        <button class="help" title="音乐库" :class="{ on: activePanel === 'bgm' }" @click="toggleBgm"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg> 音乐库</button>
+        <button class="help" title="文字库" :class="{ on: activePanel === 'textlib' }" @click="toggleTextLib"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><path d="M4 7V4h16v3"/><line x1="9" y1="20" x2="15" y2="20"/><line x1="12" y1="7" x2="12" y2="20"/></svg> 文字库</button>
+        <button class="help" title="工具库" :class="{ on: activePanel === 'tools' }" @click="toggleHelp"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg> 工具库</button>
+        <button class="help" title="评测" :class="{ on: activePanel === 'eval' }" @click="toggleEval"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><path d="M4 19V9"/><path d="M10 19V5"/><path d="M16 19v-7"/><path d="M3 19h18"/></svg> 评测</button>
       </div>
 
       <div class="conv-section-label">会话历史</div>
@@ -5248,6 +6361,7 @@ onBeforeUnmount(() => Object.values(socks).forEach((s) => s.close && s.close()))
           :key="c.id"
           class="conv"
           :class="{ on: c.id === active }"
+          :title="c.title"
           @click="openConv(c.id)"
         >
           <span class="dot" :class="{ live: busy[c.id], idle: !busy[c.id] }"></span>
@@ -5255,6 +6369,10 @@ onBeforeUnmount(() => Object.values(socks).forEach((s) => s.close && s.close()))
           <button class="x" title="删除会话" @click.stop="dropConv(c.id)">×</button>
         </div>
       </nav>
+      <button v-if="convHasMore" class="conv-more" :disabled="loadingMoreConvs"
+              @click="loadMoreConvs">
+        {{ loadingMoreConvs ? "加载中…" : "加载更早的会话" }}
+      </button>
 
       <div class="rail-user-bar">
         <span class="rail-username">{{ username || userId || "身份签发中…" }}</span>
@@ -5268,7 +6386,6 @@ onBeforeUnmount(() => Object.values(socks).forEach((s) => s.close && s.close()))
       <header class="head">
         <span class="rule"></span>
         <h2>{{ convs.find((c) => c.id === active)?.title || "—" }}</h2>
-        <button class="help" :class="{ on: activePanel === 'timeline' }" @click="toggleTimeline">时间线</button>
         <button class="help" :class="{ on: activePanel === 'runs' }" @click="toggleRuns">执行记录</button>
         <span class="ws" :class="{ on: connected[active] }">
           {{ connected[active] ? "回投已连接" : "回投未连接" }}
@@ -5285,9 +6402,8 @@ onBeforeUnmount(() => Object.values(socks).forEach((s) => s.close && s.close()))
       >
         <div v-if="dragOver" class="drop-hint">松开即上传素材到本会话</div>
         <div v-if="!msgs(active).length" class="hello">
-          <div class="vert">创·作</div>
-          <h3>从一句<em>开始</em>。</h3>
-          <p>写文案 · 剪视频 · 查资料 · 定日程 —— 视频素材可直接拖进本页。</p>
+          <h3>开始创作</h3>
+          <p>描述目标，或直接把素材拖进来。Agent 会规划并执行完整创作链路。</p>
         </div>
 
 
@@ -5343,11 +6459,20 @@ onBeforeUnmount(() => Object.values(socks).forEach((s) => s.close && s.close()))
                   <b>🎬 {{ m.text }}</b>
                   <span v-if="m.duration">时长 {{ Math.round(m.duration) }}s</span>
                   <a :href="m.url" download>下载成片</a>
+                  <button v-if="(m.voiceFailed || []).length" class="clip mc-voice-retry"
+                          :disabled="voiceRetryBusy[m.filmId]"
+                          :title="'失败镜：' + m.voiceFailed.join('、')"
+                          @click="retryVoiceCard(m)">
+                    {{ voiceRetryBusy[m.filmId] ? "重配中…" : "重配失败镜" }}
+                  </button>
                   <!-- 开关来自产物自己带的命中表：没有表就只能整片重做，按钮摆上去点了也是 404 -->
                   <button v-if="m.hitmap && m.artifactId" class="clip mc-patch"
                           title="在画面上框住要改的那块，只重烧受影响的那几镜"
                           @click="openMotionEditor(m)">✂ 选区改</button>
                   <span v-else class="mc-nopatch">这一版不能选着改（出片时没量到命中表）</span>
+                </div>
+                <div v-if="voiceRetryMsg[m.filmId]" class="mc-voice-note">
+                  {{ voiceRetryMsg[m.filmId] }}
                 </div>
                 <!-- 证据分级：渲染完成不等于每条都验过，这里把「有证据 / 没验」摊开 -->
                 <details v-if="(m.evidence || []).length" class="mc-ev">
@@ -5450,8 +6575,8 @@ onBeforeUnmount(() => Object.values(socks).forEach((s) => s.close && s.close()))
             <template v-else-if="m.kind === 'render'">
               <div class="render-bar" :class="m.state">
                 <div class="rb-head">
-                  <b>{{ m.state === 'error' ? '✗ 渲染失败'
-                        : m.state === 'done' ? '✓ 渲染完成'
+                  <b>{{ m.state === 'error' ? '✗ ' + renderStageText(m)
+                        : m.state === 'done' ? '✓ ' + renderStageText(m)
                         : '⏳ ' + renderStageText(m) }}</b>
                   <span v-if="m.state !== 'error'" class="rb-pct">{{ m.percent || 0 }}%</span>
                 </div>
@@ -5459,6 +6584,7 @@ onBeforeUnmount(() => Object.values(socks).forEach((s) => s.close && s.close()))
                   <i :style="{ width: Math.max(3, Math.min(100, m.percent || 0)) + '%' }"></i>
                 </div>
                 <div v-if="m.error" class="rb-error">{{ m.error }}</div>
+                <div v-else-if="m.message" class="rb-msg">{{ m.message }}</div>
                 <div v-else-if="m.artifact_id" class="rb-art">渲染任务 {{ m.artifact_id }}</div>
               </div>
             </template>
@@ -5474,7 +6600,32 @@ onBeforeUnmount(() => Object.values(socks).forEach((s) => s.close && s.close()))
                   </div>
                 </div>
               </div>
-              <span class="txt"><template v-for="(s, j) in segs(m.text)" :key="j"><b v-if="s.b">{{ s.t }}</b><span v-else>{{ s.t }}</span></template></span>
+              <div class="md">
+                <template v-for="(b, bi) in mdBlocks(m.text)" :key="bi">
+                  <pre v-if="b.type === 'code'" class="md-codeblock"><code>{{ b.text }}</code></pre>
+                  <component v-else-if="b.type === 'heading'"
+                             :is="'h' + b.level" class="md-heading">
+                    <InlineMarkdown :text="b.text" />
+                  </component>
+                  <hr v-else-if="b.type === 'hr'" class="md-hr" />
+                  <blockquote v-else-if="b.type === 'quote'" class="md-quote">
+                    <InlineMarkdown :text="b.text" />
+                  </blockquote>
+                  <component v-else-if="b.type === 'list'"
+                             :is="b.ordered ? 'ol' : 'ul'" class="md-list">
+                    <li v-for="(item, li) in b.items" :key="li">
+                      <InlineMarkdown :text="item" />
+                    </li>
+                  </component>
+                  <div v-else-if="b.type === 'table'" class="md-table-wrap">
+                    <table class="md-table">
+                      <thead><tr><th v-for="(cell, hi) in b.header" :key="hi"><InlineMarkdown :text="cell" /></th></tr></thead>
+                      <tbody><tr v-for="(row, ri) in b.rows" :key="ri"><td v-for="(cell, ci) in row" :key="ci"><InlineMarkdown :text="cell" /></td></tr></tbody>
+                    </table>
+                  </div>
+                  <p v-else class="md-paragraph"><InlineMarkdown :text="b.text" /></p>
+                </template>
+              </div>
               <span v-if="m.state === 'streaming'" class="caret">▍</span>
               <!-- 停在半路的那条 run（见 offerResumeIfInterrupted）：与执行记录面板里
                    那颗按钮同一段 `doResume`，只是把入口摆到用户真正会看的地方。
@@ -5500,8 +6651,9 @@ onBeforeUnmount(() => Object.values(socks).forEach((s) => s.close && s.close()))
                 <button class="qc-pg" :disabled="qLastPage()"
                         title="下一题" @click="qNext">›</button>
               </div>
-              <button class="pm-x" :title="'收起（选择仍会保留，随时可再打开）'"
-                      @click="qClose">×</button>
+              <button class="pm-x"
+                      :title="questionCard.approval ? '取消等待任务' : '收起（选择仍会保留，随时可再打开）'"
+                      :disabled="questionCard.submitting" @click="qClose">×</button>
             </div>
             <p class="qc-title">{{ qCurrentPage().title }}</p>
             <p v-if="questionCard.reason && questionCard.reason !== qCurrentPage().title"
@@ -5583,7 +6735,7 @@ onBeforeUnmount(() => Object.values(socks).forEach((s) => s.close && s.close()))
                 跳过这题
               </button>
               <button class="clip ghost" :disabled="questionCard.submitting" @click="qClose">
-                稍后再说
+                {{ questionCard.approval ? "取消等待任务" : "稍后再说" }}
               </button>
               <span class="qc-hint">
                 {{ qAnswered(questionCard.page) ? "" : "选一项，或用 ✎ 自己写" }}
@@ -5602,21 +6754,6 @@ onBeforeUnmount(() => Object.values(socks).forEach((s) => s.close && s.close()))
           <span class="mt">{{ fmtSize(a.bytes) }}<template v-if="a.duration"> · {{ Math.round(a.duration) }}s</template></span>
           <button class="rm" title="不随本条消息发送" @click="removeAtt(active, i)">×</button>
         </div>
-      </div>
-
-      <div v-if="linkOpen" class="link-bar">
-        <input
-          ref="linkInput"
-          v-model="linkUrl"
-          type="url"
-          :disabled="fetchingLink"
-          placeholder="粘贴视频/图片/音频链接：直链、含视频的网页、站点播放页…"
-          @keydown.enter.prevent="fetchLink"
-          @keydown.esc="linkOpen = false"
-        />
-        <button class="clip" :class="{ busy: fetchingLink }" :disabled="!linkUrl.trim() || fetchingLink" @click="fetchLink">
-          <span v-if="fetchingLink" class="spin">取料中…</span><span v-else>取料 ➤</span>
-        </button>
       </div>
 
       <div v-if="planModal && planModal.state === 'waiting'" class="plan-banner">
@@ -5648,7 +6785,6 @@ onBeforeUnmount(() => Object.values(socks).forEach((s) => s.close && s.close()))
                 :disabled="cancelling" @click="cancelUpload">
           {{ cancelling ? "取消中…" : "取消上传" }}
         </button>
-        <button class="clip" :class="{ busy: fetchingLink, on: linkOpen }" title="按链接取素材" @click="toggleLink">＋链接</button>
         </div>
 
         <div class="composer-row">
@@ -5673,7 +6809,7 @@ onBeforeUnmount(() => Object.values(socks).forEach((s) => s.close && s.close()))
             ref="draftEl"
             v-model="draft"
             rows="1"
-            placeholder="把想法落在此处，Enter 落笔，Shift+Enter 换行；素材点「＋素材」/拖入或「＋链接」贴网址，会挂在输入框上方随消息发出…"
+            placeholder="描述你想创作的内容。Enter 发送，Shift+Enter 换行；素材可直接拖入。"
             @keydown="onKey"
           ></textarea>
           <!-- 任务在跑时这颗按钮换成「停止」：发送是箭头、停止是方块，形状本身就
@@ -5684,7 +6820,7 @@ onBeforeUnmount(() => Object.values(socks).forEach((s) => s.close && s.close()))
                   @click="stopRun">
             <span class="stop-glyph"></span>
           </button>
-          <button v-else class="send" :class="{ off: !draft.trim() && !atts(active).length }" @click="send">落笔 ➤</button>
+          <button v-else class="send" :class="{ off: !draft.trim() && !atts(active).length }" @click="send">发送 ↑</button>
         </div>
       </footer>
     </main>
@@ -5693,9 +6829,155 @@ onBeforeUnmount(() => Object.values(socks).forEach((s) => s.close && s.close()))
     <aside v-if="activePanel" class="drawer" :style="{ width: drawerW + 'px' }">
       <div class="drawer-grip" title="拖拽调宽" @mousedown="startResize"></div>
       <header class="drawer-head">
-        <b>{{ activePanel === 'plan' ? '剪辑链路' : activePanel === 'tools' ? '工具库' : activePanel === 'library' ? '素材库' : activePanel === 'bgm' ? '音乐库' : activePanel === 'textlib' ? '文字库' : activePanel === 'timeline' ? '时间线编辑器' : activePanel === 'runs' ? '执行记录 · 时间旅行' : '设置' }}</b>
+        <b>{{ activePanel === 'plan' ? '剪辑链路' : activePanel === 'tools' ? '工具库' : activePanel === 'library' ? '素材库' : activePanel === 'bgm' ? '音乐库' : activePanel === 'textlib' ? '文字库' : activePanel === 'eval' ? '评测 · Agent Trace' : activePanel === 'timeline' ? '时间线编辑器' : activePanel === 'runs' ? '执行记录 · 时间旅行' : '设置' }}</b>
         <button class="drawer-x" @click="activePanel = null">×</button>
       </header>
+
+      <div v-if="activePanel === 'eval'" class="eval-panel">
+        <div class="eval-toolbar">
+          <div class="eval-status">
+            <i :class="{ online: evalView === 'live'
+              ? evalActiveRunCount > 0
+              : evalView === 'dashboard'
+                ? evalDashboardStatus.available
+                : evalFrameLoaded }"></i>
+            <span>{{ evalView === "live" ? "生产运行观测" : "EvalScope 1.15.1" }}</span>
+            <em>{{ evalView === "trace" ? "Route · Skill · Stage · 工具调用"
+              : evalView === "live" ? `${evalActiveRunCount} 个运行中 · ${evalLiveRuns.length} 次记录`
+              : "评测报告与 AgentTrace" }}</em>
+          </div>
+          <div class="eval-tabs" role="tablist" aria-label="评测视图">
+            <button
+              type="button"
+              role="tab"
+              :aria-selected="evalView === 'live'"
+              aria-controls="eval-view-panel"
+              :class="{ on: evalView === 'live' }"
+              @click="selectEvalView('live')"
+            >在线运行</button>
+            <button
+              type="button"
+              role="tab"
+              :aria-selected="evalView === 'dashboard'"
+              aria-controls="eval-view-panel"
+              :class="{ on: evalView === 'dashboard' }"
+              @click="selectEvalView('dashboard')"
+            >评测总览</button>
+            <button
+              type="button"
+              role="tab"
+              :aria-selected="evalView === 'trace'"
+              aria-controls="eval-view-panel"
+              :class="{ on: evalView === 'trace' }"
+              @click="selectEvalView('trace')"
+            >项目链路</button>
+          </div>
+          <button class="help" @click="reloadEval">刷新</button>
+          <button v-if="evalView !== 'live'" class="help" @click="openEvalWindow">新窗口打开</button>
+        </div>
+        <div v-if="evalView !== 'live'" class="eval-jobbar">
+          <div class="eval-job-copy">
+            <b>项目评测</b>
+            <em :class="{ running: evalJob.active, failed: evalJob.job?.status === 'failed' }">
+              {{ evalJobSummary }}
+            </em>
+          </div>
+          <div v-if="evalJob.active" class="eval-progress" aria-hidden="true">
+            <i :style="{ transform: `scaleX(${evalJobPercent / 100})` }"></i>
+          </div>
+          <button
+            class="eval-run"
+            :disabled="evalJobBusy || evalJob.active"
+            @click="runEval"
+          >{{ evalJobBusy ? "启动中…" : evalJob.active ? "评测运行中" : evalJob.job ? "重新评测" : "运行离线评测" }}</button>
+        </div>
+        <div v-if="evalJobError" class="eval-job-error" role="alert">{{ evalJobError }}</div>
+        <div v-if="evalView === 'live'" id="eval-view-panel" class="eval-live" role="tabpanel">
+          <aside class="eval-run-list" aria-label="执行记录">
+            <div class="eval-run-list-head">
+              <b>最近任务</b>
+              <span>{{ evalActiveRunCount }} 运行中</span>
+            </div>
+            <div v-if="evalLiveLoading && !evalLiveRuns.length" class="eval-live-empty">读取中…</div>
+            <div v-else-if="!evalLiveRuns.length" class="eval-live-empty">
+              还没有生产任务记录。发送一条消息后，这里会自动出现。
+            </div>
+            <button
+              v-for="run in evalLiveRuns"
+              :key="run.run_id"
+              type="button"
+              class="eval-run-item"
+              :class="{ on: run.run_id === evalSelectedRunId }"
+              @click="selectEvalLiveRun(run.run_id)"
+            >
+              <i class="eval-run-dot" :class="run.status"></i>
+              <span class="eval-run-copy">
+                <b>{{ run.message || "未记录输入" }}</b>
+                <em>{{ run.route || run.intent || "待分类" }} · {{ evalTime(run.started_at) }}</em>
+                <small>{{ run.llm_calls || 0 }} 模型 · {{ run.tool_calls || 0 }} 工具 · {{ evalRunStatusLabel(run.status) }}</small>
+              </span>
+            </button>
+          </aside>
+          <section v-if="evalSelectedRun" class="eval-run-detail">
+            <header class="eval-run-detail-head">
+              <div>
+                <h3>{{ evalSelectedRun.message || "Agent 执行" }}</h3>
+                <p>{{ evalSelectedRun.conversation_id || "未记录会话" }}</p>
+              </div>
+              <span class="eval-run-status" :class="evalSelectedRun.status">
+                {{ evalRunStatusLabel(evalSelectedRun.status) }}
+              </span>
+            </header>
+            <div class="eval-run-facts">
+              <span><em>Route</em>{{ evalSelectedRun.route || "—" }}</span>
+              <span><em>Intent</em>{{ evalSelectedRun.intent || "—" }}</span>
+              <span v-if="evalIntentGuard"><em>Jev</em>{{ evalIntentGuard.used_jev ? "已判断" : "兜底" }} · {{ evalIntentGuard.choice || "uncertain" }}</span>
+              <span><em>轮次</em>{{ evalSelectedRun.iteration || 0 }}</span>
+              <span><em>模型</em>{{ evalSelectedRun.llm_calls || 0 }} 次</span>
+              <span><em>工具</em>{{ evalSelectedRun.tool_calls || 0 }} 次</span>
+              <span><em>Token</em>{{ evalSelectedRun.total_tokens || 0 }} · ¥{{ Number(evalSelectedRun.cost_yuan || 0).toFixed(2) }}</span>
+            </div>
+            <div v-if="evalSelectedRun.error" class="eval-run-error">{{ evalSelectedRun.error }}</div>
+            <ol class="eval-event-list" aria-label="执行链路">
+              <li v-for="event in evalLiveEvents" :key="event.seq" class="eval-event" :class="event.type">
+                <span class="eval-event-mark"></span>
+                <div class="eval-event-body">
+                  <div class="eval-event-head">
+                    <b>{{ evalEventLabel(event.type) }}</b>
+                    <span>{{ evalEventSummary(event) }}</span>
+                    <time>{{ evalTime(event.timestamp) }}</time>
+                  </div>
+                  <details v-if="evalEventPayload(event)" class="eval-event-payload">
+                    <summary>查看详情</summary>
+                    <pre>{{ evalEventPayload(event) }}</pre>
+                  </details>
+                </div>
+              </li>
+            </ol>
+            <div v-if="!evalLiveEvents.length" class="eval-live-empty">正在等待第一条链路事件…</div>
+          </section>
+          <section v-else class="eval-run-detail eval-live-empty">
+            选择一次运行查看完整链路。
+          </section>
+        </div>
+        <div v-else id="eval-view-panel" class="eval-frame-wrap" role="tabpanel">
+          <div
+            v-if="evalView === 'dashboard' && !evalDashboardStatus.available"
+            class="eval-live-empty"
+          >
+            <b>{{ evalDashboardStatus.checked ? "EvalScope 面板暂不可用" : "正在连接 EvalScope" }}</b>
+            <span v-if="evalDashboardStatus.error">{{ evalDashboardStatus.error }}</span>
+            <button class="help" @click="reloadEval">重新检测</button>
+          </div>
+          <iframe
+            v-else
+            :key="evalFrameKey"
+            :src="evalFrameSrc"
+            :title="evalView === 'trace' ? '项目 Agent 执行链路' : 'EvalScope 评测报告'"
+            @load="evalFrameLoaded = true"
+          ></iframe>
+        </div>
+      </div>
 
       <div v-if="activePanel === 'plan'" class="plan-panel">
         <!-- 编排预览：渲染前的「成品长什么样」。用户在这里看细节，
@@ -6225,10 +7507,18 @@ onBeforeUnmount(() => Object.values(socks).forEach((s) => s.close && s.close()))
         </div>
       </div>
 
-      <div v-if="activePanel === 'library'" class="library ex-lib">
+      <div v-if="activePanel === 'library'" class="library ex-lib"
+           @dragover.prevent.stop="true"
+           @drop.prevent.stop="onLibraryDrop">
         <!-- 资源管理器那种排法：上面一条工具条，左边文件夹，右边内容。 -->
         <div class="ex-bar">
           <span class="lib-count">{{ libraryItems.length }} 个素材</span>
+          <label class="lib-add-btn" :class="{ disabled: uploading }"
+                 @click="guardLibraryPick">
+            <input type="file" multiple accept="video/*,image/*" hidden
+                   @change="onLibraryFiles" />
+            {{ uploading ? `上传中 ${uploadPercent ? uploadPercent + "%" : "…"}` : "上传视频/图片" }}
+          </label>
           <button class="help" @click="loadMaterials" :disabled="loadingLibrary">
             {{ loadingLibrary ? "刷新中…" : "刷新" }}
           </button>
@@ -6251,10 +7541,13 @@ onBeforeUnmount(() => Object.values(socks).forEach((s) => s.close && s.close()))
           </span>
         </div>
         <div v-if="!libraryItems.length && !loadingLibrary" class="lib-empty">
-          还没有画面素材。上传视频或图片后会出现在这里（音频在「音乐库」）。
+          还没有画面素材。点上方「上传视频/图片」，或把文件直接拖进本面板
+          （音频在「音乐库」）。
         </div>
+        <div v-if="libraryUploadMsg" class="lib-empty"
+             :class="{ bad: libraryUploadMsg.includes('失败') }">{{ libraryUploadMsg }}</div>
         <!-- 文件夹这一层：只列类型，不把里面的素材一起摊开。 -->
-        <div v-else-if="!materialFolder" class="ex-flist">
+        <div v-if="!materialFolder" class="ex-flist">
           <div v-for="f in materialFolders" :key="'mf-' + f.key" class="ex-frow"
                @click="libPicked.library = f.key">
             <span class="ex-fname">{{ f.label }}</span>
@@ -6766,13 +8059,13 @@ onBeforeUnmount(() => Object.values(socks).forEach((s) => s.close && s.close()))
 
         <!-- 判断模型(Jev 类):三件套 -->
         <div class="set-line set-head">
-          判断模型(Jev 类·守卫复核)
+          判断模型(Jev 类·意图分流与守卫)
           <span
             v-if="settings && settings.judge"
             :class="settings.judge.configured ? 'set-v' : 'set-note'"
           >{{ settings.judge.configured
              ? `已配置 · ${settings.judge.model} @ ${settings.judge.base_url}`
-             : "未配置——守卫只用词面判据" }}</span>
+             : "未配置——除停止/取消外消息保持只读" }}</span>
         </div>
         <div class="set-line">
           <input v-model.trim="judgeDraft.base_url" placeholder="判断模型 API 地址"
@@ -6792,8 +8085,9 @@ onBeforeUnmount(() => Object.values(socks).forEach((s) => s.close && s.close()))
           </button>
         </div>
         <p class="set-note">
-          判断模型用于收尾守卫的第二意见(假称完成/散文式提问的复核)——
-          只下判断不生成,成本约为生成模型的百分之一。不配置则守卫只用词面判据。
+          判断模型用于语义意图分流和收尾复核：它判断用户是在询问还是要求执行，
+          也可以复核假称完成/散文式提问。它不生成内容、不选择工具；
+          不配置时除停止/取消等运行控制外，用户消息会安全回落为只读。
         </p>
         <div v-if="testJudgeResult" class="probe">
           <div>
@@ -6921,6 +8215,100 @@ onBeforeUnmount(() => Object.values(socks).forEach((s) => s.close && s.close()))
         <!-- 图像出图后端那块设置（provider / 密钥 / 模型 / 尺寸 + 保存 / 自检 / 清除覆盖）已随出图链路一起拿掉：
              成片不再从任何图源取图（素材库检索、出图 API、上传位图都没有了），每一镜由 LLM 写 TSX 现画，
              这块面板留着就是让人去配一条不存在的路。 -->
+        <!-- Memory v2：项目事件账本与 Graphiti 同步观测。与下面的旧 memories 表并存，
+             但语义不同：这里一条事件属于某部影片、某个版本或某次渲染。 -->
+        <div class="set-line set-head">
+          项目记忆（Graphiti）
+          <span v-if="graphMemory" class="set-note">
+            {{ graphMemoryModeLabel(graphMemory.mode) }}
+            · worker {{ graphMemory.sync && graphMemory.sync.worker_running ? "运行中" : "未运行" }}
+          </span>
+          <button class="clip ghost" :disabled="!!graphMemoryBusy"
+                  @click="loadGraphMemory">刷新</button>
+          <button class="clip" :disabled="!!graphMemoryBusy
+                    || !graphMemory || !graphMemory.enabled"
+                  @click="probeGraphMemory">
+            {{ graphMemoryBusy === "probe" ? "检查中…" : "连通性检查" }}
+          </button>
+        </div>
+        <template v-if="graphMemory">
+          <div v-if="graphMemory.mode === 'off'" class="set-note">
+            当前关闭，旧记忆路径不受影响。
+          </div>
+          <template v-else>
+            <div class="gm-status">
+              <span>云端 {{ graphMemory.cloud_ready ? "已配置" : "未配置" }}</span>
+              <span>图谱 {{ graphMemory.graphiti_ready ? "就绪" : "未就绪" }}</span>
+              <span>待同步 {{ graphMemory.events ? graphMemory.events.pending : 0 }}</span>
+              <span>同步中 {{ graphMemory.events ? graphMemory.events.processing : 0 }}</span>
+              <span>已完成 {{ graphMemory.events ? graphMemory.events.done : 0 }}</span>
+              <span :class="{ bad: graphMemory.events && graphMemory.events.error }">
+                失败 {{ graphMemory.events ? graphMemory.events.error : 0 }}
+              </span>
+            </div>
+            <div v-if="graphMemory.sync && graphMemory.sync.last_drain" class="set-note">
+              上次同步：{{ String(graphMemory.sync.last_drain.at || "").slice(0, 19).replace("T", " ") }}
+              · 领取 {{ graphMemory.sync.last_drain.claimed }} / 完成
+              {{ graphMemory.sync.last_drain.done }} / 失败
+              {{ graphMemory.sync.last_drain.error }}
+            </div>
+            <div v-if="graphMemory.sync && graphMemory.sync.last_error" class="set-note bad">
+              {{ graphMemory.sync.last_error }}
+            </div>
+            <div v-if="graphMemoryProbe" class="gm-probe">
+              <div v-for="(check, key) in graphMemoryProbe.checks || {}"
+                   :key="key" class="gm-probe-row" :class="{ bad: !check.ok }">
+                <b>{{ key }}</b>
+                · {{ check.ok ? "通过" : "失败" }} · {{ check.latency_ms || 0 }} ms
+                <template v-if="check.model"> · {{ check.model }}</template>
+                <template v-if="check.dim"> · {{ check.dim }} 维</template>
+                <span v-if="check.error"> · {{ check.error }}</span>
+              </div>
+              <div v-if="graphMemoryProbe.reason" class="set-note bad">
+                {{ graphMemoryProbe.reason }} {{ graphMemoryProbe.error || "" }}
+              </div>
+            </div>
+            <div v-if="!graphMemoryEvents.length" class="set-note">还没有项目事件。</div>
+            <div v-for="row in graphMemoryEvents" :key="row.id" class="mem-block gm-event">
+              <div class="set-line">
+                <b class="set-v">{{ row.event_type }}</b>
+                <span class="gm-badge" :class="'gm-' + row.graph_status">
+                  {{ row.graph_status }}
+                </span>
+                <span class="set-note">
+                  {{ String(row.created_at || "").slice(0, 19).replace("T", " ") }}
+                  · {{ row.film_id }}
+                </span>
+                <button class="clip ghost" @click="openGraphMemoryEvent(row.id)">
+                  {{ graphMemoryOpenId === row.id ? "收起" : "详情" }}
+                </button>
+                <button v-if="row.graph_status === 'error'" class="clip"
+                        :disabled="!!graphMemoryBusy"
+                        @click="retryGraphMemoryEvent(row.id)">
+                  {{ graphMemoryBusy === row.id ? "重试中…" : "重试" }}
+                </button>
+              </div>
+              <div v-for="(fact, i) in (row.payload && row.payload.facts || []).slice(0, 3)"
+                   :key="i" class="set-note">· {{ fact }}</div>
+              <div v-if="row.error" class="set-note bad">{{ row.error }}</div>
+              <div v-if="graphMemoryOpenId === row.id" class="gm-detail">
+                <div class="set-note">
+                  version {{ row.version_id || "—" }}
+                  · render {{ row.render_job_id || "—" }}
+                  · episode {{ row.graph_episode_uuid || "—" }}
+                </div>
+                <pre>{{ JSON.stringify(
+                  graphMemoryDetail && graphMemoryDetail.id === row.id
+                    ? graphMemoryDetail.payload || {}
+                    : row.payload || {}, null, 2) }}</pre>
+              </div>
+            </div>
+          </template>
+        </template>
+        <p v-if="graphMemoryMsg" class="set-note"
+           :class="{ bad: graphMemoryMsg.includes('失败') || graphMemoryMsg.includes('读不到')
+                    || graphMemoryMsg.includes('未通过') }">{{ graphMemoryMsg }}</p>
+
         <!-- 记忆：Agent 自己攒的长期记忆，此前只能由 update_memory/read_memory 读写，
              用户在界面上看不见也改不掉。这一块把它摊开——查、改、删都在这里。 -->
         <div class="set-line set-head">
@@ -7388,8 +8776,8 @@ onBeforeUnmount(() => Object.values(socks).forEach((s) => s.close && s.close()))
   width: 264px; flex: none; display: flex; flex-direction: column;
   background: linear-gradient(180deg, #2a2a2a, #1f1f1f);
   color: #f5f5f5; padding: 22px 16px 16px;
-  border-right: 3px solid var(--vermilion);
-  transition: margin-left .22s ease;
+  border-right: 1px solid var(--line);
+  transition: none;
   overflow: visible;
 }
 .rail.closed { margin-left: -267px; }   /* 宽度+边框,整体滑出 */
@@ -7402,7 +8790,7 @@ onBeforeUnmount(() => Object.values(socks).forEach((s) => s.close && s.close()))
   position: fixed; left: 0; top: 22px; z-index: 50;
   border: none; border-radius: 0 6px 6px 0; cursor: pointer;
   background: #2a2a2a; color: #f5f5f5;
-  border-right: 3px solid var(--vermilion); border-left: none;
+  border-right: 1px solid var(--line); border-left: none;
   padding: 4px 8px; font-size: 16px; opacity: .7;
   box-shadow: 2px 0 8px rgba(0,0,0,.25);
 }
@@ -7433,6 +8821,18 @@ onBeforeUnmount(() => Object.values(socks).forEach((s) => s.close && s.close()))
 .rail-btns .help:hover { background: rgba(255, 255, 255, .06); border-color: transparent; color: #fff; }
 .rail-btns .help.on { color: var(--vermilion); border-color: transparent; background: rgba(200, 64, 31, 0.18); }
 .convs { flex: 1; overflow-y: auto; margin: 0 -4px; padding: 0 4px; }
+.conv-more {
+  margin: 6px 4px 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.conv-more:hover { background: var(--wash); color: var(--ink); }
 .conv {
   display: flex; align-items: center; gap: 8px; padding: 9px 10px;
   border-radius: 6px; cursor: pointer; color: rgba(233, 226, 210, 0.75);
@@ -7597,12 +8997,56 @@ onBeforeUnmount(() => Object.values(socks).forEach((s) => s.close && s.close()))
 
 .bubble {
   max-width: 72ch; padding: 12px 18px; border-radius: 3px; line-height: 1.85;
-  font-size: 14.5px; white-space: pre-wrap; word-break: break-word;
+  font-size: 14.5px; white-space: normal; word-break: break-word;
   background: rgba(255, 253, 247, 0.88); border: 1px solid var(--line);
   box-shadow: 2px 3px 0 rgba(38, 34, 28, 0.05);
 }
-.row.user .bubble { background: var(--bubble-user); color: #f2ecdd; border-color: var(--ink); }
+.row.user .bubble { background: var(--bubble-user); color: #f2ecdd; border-color: var(--ink); white-space: pre-wrap; }
 .bubble.error { background: #fbeae4; border-color: #e0b39e; color: #7a1f0e; }
+.row.assistant { gap: 0; }
+.row.assistant .mark { display: none; }
+.row.assistant .bubble {
+  max-width: min(86ch, 100%); padding: 1px 0 0; border: 0; border-radius: 0;
+  background: transparent; box-shadow: none; color: var(--ink);
+  line-height: 1.68; font-size: 14.5px;
+}
+.row.assistant .bubble.error {
+  padding: 10px 12px; border-left: 1px solid #c65b3c;
+  background: color-mix(in srgb, #fbeae4 68%, transparent);
+}
+
+/* Codex 风格正文：标题、列表、代码、引用和表格都按内容层级排版。 */
+.md { display: flex; flex-direction: column; gap: 10px; }
+.md-inline { white-space: pre-line; }
+.md-paragraph { margin: 0; white-space: pre-line; }
+.md-heading { margin: 8px 0 0; line-height: 1.35; letter-spacing: 0; }
+.md-heading:first-child { margin-top: 0; }
+h1.md-heading { font-size: 1.35em; font-weight: 680; }
+h2.md-heading { font-size: 1.18em; font-weight: 660; }
+h3.md-heading { font-size: 1.04em; font-weight: 650; }
+.md-list { margin: 0; padding-left: 1.45em; display: flex; flex-direction: column; gap: 4px; }
+.md-list li { padding-left: 2px; }
+.md-code {
+  padding: 1px 5px; border-radius: 4px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: .9em; background: rgba(38, 34, 28, 0.08); color: var(--ink);
+}
+.md-codeblock {
+  margin: 2px 0; padding: 13px 15px; overflow-x: auto; border-radius: 6px;
+  background: #211f1b; color: #f1ede4; line-height: 1.58;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12.8px;
+  white-space: pre;
+  border: 1px solid rgba(255,255,255,.08);
+}
+.md-quote {
+  margin: 0; padding: 2px 0 2px 13px; color: var(--ink-soft);
+  border-left: 1px solid var(--line);
+}
+.md-hr { width: 100%; margin: 4px 0; border: 0; border-top: 1px solid var(--line); }
+.md-table-wrap { overflow-x: auto; }
+.md-table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.md-table th, .md-table td { padding: 7px 10px; text-align: left; border-bottom: 1px solid var(--line); }
+.md-table th { font-weight: 650; background: rgba(38, 34, 28, 0.035); }
+.md a { color: #226b78; text-decoration: underline; text-underline-offset: 2px; }
 .caret { color: var(--vermilion); animation: blink 0.9s steps(1) infinite; }
 @keyframes blink { 50% { opacity: 0; } }
 
@@ -7626,6 +9070,15 @@ onBeforeUnmount(() => Object.values(socks).forEach((s) => s.close && s.close()))
 .media-card .meta .mc-patch {
   margin-left: auto; padding: 2px 8px; font-size: 12px; letter-spacing: 1px;
   color: var(--vermilion-deep); border-color: var(--vermilion-deep);
+}
+.media-card .meta .mc-voice-retry { color: var(--vermilion-deep); }
+.mc-voice-note {
+  padding: 6px 9px;
+  border-left: 2px solid var(--vermilion);
+  background: color-mix(in srgb, var(--vermilion) 6%, transparent);
+  color: var(--ink-soft);
+  font-size: 12px;
+  line-height: 1.5;
 }
 .media-card .meta:has(.mc-patch) a { margin-left: 0; }
 .mc-nopatch { font-size: 11.5px; opacity: .72; }
@@ -7817,20 +9270,7 @@ onBeforeUnmount(() => Object.values(socks).forEach((s) => s.close && s.close()))
 }
 .chip .rm:hover { color: var(--vermilion); }
 
-/* 链接取料条：点「＋链接」后在落笔栏上方展开 */
-.clip.on { color: var(--vermilion); border-color: var(--vermilion); border-style: solid; }
 .clip:disabled { opacity: 0.45; cursor: default; }
-.link-bar {
-  display: flex; gap: 10px; align-items: center;
-  padding: 0 34px 10px; margin-top: -4px;
-}
-.link-bar input {
-  flex: 1; min-width: 0; padding: 10px 14px;
-  font-family: ui-monospace, monospace; font-size: 13px; color: var(--ink);
-  background: rgba(255, 253, 247, 0.9); border: 1px dashed var(--vermilion); border-radius: 4px;
-  outline: none;
-}
-.link-bar input:focus { border-style: solid; box-shadow: 0 0 0 3px rgba(200, 64, 31, 0.08); }
 
 /* 设置面板：密钥自配置 + 连通性自检（与功能卡片同一套纸面语言） */
 .settings {
@@ -7875,6 +9315,32 @@ onBeforeUnmount(() => Object.values(socks).forEach((s) => s.close && s.close()))
   background: rgba(200, 64, 31, 0.05); border: 1px dotted var(--vermilion); border-radius: 4px;
 }
 .mem-report-row { color: var(--ink); }
+/* Memory v2：项目事件一行一个，状态用窄标签；详情只展开 JSON，不做图谱可视化。 */
+.gm-status {
+  display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 8px 10px;
+  font-family: ui-monospace, monospace; font-size: 11.5px; color: var(--ink-soft);
+  background: rgba(255, 253, 247, 0.72); border-left: 2px solid var(--line);
+}
+.gm-event { gap: 4px; }
+.gm-badge {
+  padding: 1px 6px; border: 1px solid var(--line); border-radius: 3px;
+  font-family: ui-monospace, monospace; font-size: 10.5px; color: var(--ink-soft);
+}
+.gm-badge.gm-done { color: #527345; border-color: #9eb18f; }
+.gm-badge.gm-error { color: var(--vermilion-deep); border-color: var(--vermilion); }
+.gm-badge.gm-processing { color: #8a6a3a; border-color: #c9b27f; }
+.gm-probe { display: flex; flex-direction: column; gap: 3px; padding: 7px 10px;
+  border: 1px dotted var(--line); border-radius: 4px; }
+.gm-probe-row { font-family: ui-monospace, monospace; font-size: 11.5px; line-height: 1.6;
+  color: var(--ink-soft); }
+.gm-detail { display: flex; flex-direction: column; gap: 5px; margin-top: 4px; }
+.gm-detail pre {
+  margin: 0; padding: 9px 11px; max-height: 18rem; overflow: auto;
+  white-space: pre-wrap; word-break: break-word;
+  font-family: ui-monospace, monospace; font-size: 11.5px; line-height: 1.55;
+  color: var(--ink); background: rgba(255, 253, 247, 0.9);
+  border: 1px dashed var(--line); border-radius: 4px;
+}
 /* 提示词区块：按相（phase）分组，每份一行、点开看正文。只读——不给输入框，
    因为改这里落不进镜像（见 loadPrompts 上方那段注释）。 */
 .pmt-phase { display: flex; flex-direction: column; gap: 2px; padding: 6px 0 2px; }
@@ -8203,6 +9669,7 @@ onBeforeUnmount(() => Object.values(socks).forEach((s) => s.close && s.close()))
   border: 0; border-radius: 4px; transition: all 0.18s;
 }
 .lib-add-btn:hover { background: var(--vermilion-deep); }
+.lib-add-btn.disabled { opacity: .55; cursor: wait; pointer-events: none; }
 .lib-del-btn {
   cursor: pointer; padding: 5px 14px;
   font-family: var(--serif); font-size: 12px; letter-spacing: 1px;
@@ -8235,7 +9702,7 @@ onBeforeUnmount(() => Object.values(socks).forEach((s) => s.close && s.close()))
 .pipe-card {
   position: sticky; top: 6px; z-index: 6;
   max-width: 860px; margin: 0 auto 12px; padding: 9px 16px;
-  border: 1px solid var(--line); border-left: 3px solid var(--gold); border-radius: 8px;
+  border: 1px solid var(--line); border-left: 1px solid var(--gold); border-radius: 8px;
   background: rgba(255, 252, 244, 0.96); box-shadow: 0 4px 16px rgba(38, 34, 28, 0.12);
   cursor: pointer; backdrop-filter: blur(4px);
 }
@@ -8393,7 +9860,7 @@ onBeforeUnmount(() => Object.values(socks).forEach((s) => s.close && s.close()))
 /* 消息流里的轻量状态行：完整内容在弹窗里 */
 .plan-inline {
   display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
-  padding: 9px 13px; border: 1px solid var(--line); border-left: 3px solid var(--gold);
+  padding: 9px 13px; border: 1px solid var(--line); border-left: 1px solid var(--gold);
   border-radius: 8px; background: rgba(255, 252, 244, 0.9);
 }
 .plan-inline b { font-family: var(--serif); font-size: 13px; letter-spacing: 0.5px; }
@@ -8478,7 +9945,7 @@ onBeforeUnmount(() => Object.values(socks).forEach((s) => s.close && s.close()))
 /* 内嵌提问卡：不遮罩、不挡上下文，作为对话流里一条消息渲染 */
 .qc-inline {
   display: flex; flex-direction: column; gap: 10px;
-  border: 1px solid var(--line); border-left: 4px solid var(--gold);
+  border: 1px solid var(--line); border-left: 1px solid var(--gold);
   border-radius: 12px; background: var(--paper);
   padding: 14px 16px; margin-top: 4px;
   box-shadow: 0 4px 16px rgba(38, 34, 28, 0.12);
@@ -8486,7 +9953,7 @@ onBeforeUnmount(() => Object.values(socks).forEach((s) => s.close && s.close()))
 .plan-modal {
   display: flex; flex-direction: column; gap: 12px;
   width: min(680px, 100%); max-height: 86vh; overflow-y: auto;
-  padding: 18px 20px; border: 1px solid var(--line); border-left: 4px solid var(--gold);
+  padding: 18px 20px; border: 1px solid var(--line); border-left: 1px solid var(--gold);
   border-radius: 12px; background: var(--paper);
   box-shadow: 0 18px 48px rgba(38, 34, 28, 0.32);
 }
@@ -8509,7 +9976,7 @@ onBeforeUnmount(() => Object.values(socks).forEach((s) => s.close && s.close()))
 
 .plan-card {
   display: flex; flex-direction: column; gap: 10px; max-width: 620px;
-  padding: 12px 14px; border: 1px solid var(--line); border-left: 3px solid var(--gold);
+  padding: 12px 14px; border: 1px solid var(--line); border-left: 1px solid var(--gold);
   border-radius: 8px; background: rgba(255, 252, 244, 0.9);
 }
 .plan-card.confirmed, .plan-card.revised, .plan-card.dismissed { opacity: 0.78; }
@@ -8700,7 +10167,7 @@ onBeforeUnmount(() => Object.values(socks).forEach((s) => s.close && s.close()))
 }
 .pv-group {
   display: flex; flex-direction: column; gap: 3px; padding: 6px 8px;
-  border: 1px solid var(--line); border-left: 2px solid var(--gold); border-radius: 6px;
+  border: 1px solid var(--line); border-left: 1px solid var(--gold); border-radius: 6px;
   background: #fffdf7;
 }
 .pv-gh { display: flex; align-items: baseline; gap: 7px; flex-wrap: wrap; }
@@ -8754,7 +10221,7 @@ onBeforeUnmount(() => Object.values(socks).forEach((s) => s.close && s.close()))
 /* ---- 聊天窗渲染进度条（块 C 后半）---- */
 .render-bar {
   max-width: 420px; padding: 9px 12px; border: 1px solid var(--line);
-  border-left: 3px solid var(--vermilion); border-radius: 8px; background: #fffdf7;
+  border-left: 1px solid var(--vermilion); border-radius: 8px; background: #fffdf7;
 }
 .render-bar.done { border-left-color: var(--gold); }
 .render-bar.error { border-left-color: var(--vermilion-deep); }
@@ -8762,16 +10229,16 @@ onBeforeUnmount(() => Object.values(socks).forEach((s) => s.close && s.close()))
 .rb-head b { font-family: var(--serif); font-size: 12.5px; letter-spacing: 1px; }
 .rb-pct { font-size: 12px; color: var(--vermilion-deep); font-variant-numeric: tabular-nums; }
 .rb-track { height: 6px; margin: 7px 0 4px; border-radius: 999px; background: var(--paper-deep); overflow: hidden; }
-.rb-track i { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--gold), var(--vermilion)); transition: width .6s ease; }
+.rb-track i { display: block; height: 100%; border-radius: 999px; background: var(--vermilion); transition: none; }
 .render-bar.done .rb-track i { background: var(--gold); }
-.rb-art, .rb-error { font-size: 11px; color: var(--ink-soft); }
+.rb-art, .rb-msg, .rb-error { font-size: 11px; color: var(--ink-soft); }
 .rb-error { color: var(--vermilion-deep); }
 
 @media (max-width: 760px) {
   .rail { width: 72px; padding: 16px 8px; }
   .brand-text, .conv .t, .conv .x, .rail-username, .conv-section-label, .new .lbl { display: none; }
   .new { padding: 10px 0; font-size: 18px; }
-  .paper, .head, .composer, .attach-bar, .link-bar { padding-left: 18px; padding-right: 18px; }
+  .paper, .head, .composer, .attach-bar { padding-left: 18px; padding-right: 18px; }
   .drawer { width: 100%; }
 }
 
@@ -9064,4 +10531,1552 @@ onBeforeUnmount(() => Object.values(socks).forEach((s) => s.close && s.close()))
   font-size: 12px; line-height: 1.6; white-space: pre-wrap; word-break: break-word;
 }
 .file-img { max-width: 100%; max-height: 52vh; display: block; margin: 0 auto 8px; border-radius: 4px; }
+
+/* --------------------------------------------------------------------------
+   Codex workbench visual pass
+   Keep the existing task structure and components; replace the paper/ink
+   metaphor with a quiet, dense desktop workbench.
+   -------------------------------------------------------------------------- */
+.shell { background: #0d0e10; color: var(--ink); }
+
+.rail {
+  width: 248px;
+  padding: 14px 12px 12px;
+  background: #0e0f11;
+  border-right: 1px solid #25272c;
+  color: #d9d9dd;
+}
+.rail.closed { margin-left: -249px; }
+.rail-open-btn {
+  top: 14px;
+  padding: 5px 8px;
+  border: 1px solid #2b2d33;
+  border-left: 0;
+  border-radius: 0 7px 7px 0;
+  background: #151619;
+  color: #d9d9dd;
+  box-shadow: none;
+}
+.rail-open-btn:hover { background: #1b1d21; }
+.rail-toggle {
+  padding: 5px;
+  border-radius: 6px;
+  color: #888b94;
+}
+.rail-toggle:hover { background: #1c1e22; color: #fff; }
+
+.brand { gap: 10px; padding: 2px 2px 15px; }
+.seal {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  border: 1px solid #e18a70;
+  background: #c9674f;
+  color: #fff;
+  box-shadow: none;
+}
+.seal svg { width: 18px; height: 18px; }
+.brand-text b {
+  font-family: var(--sans);
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: 0;
+}
+.brand-text span {
+  margin-top: 2px;
+  color: #777a83;
+  font-size: 11px;
+  letter-spacing: 0;
+}
+
+.new {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  border: 1px solid #2a2c31;
+  border-radius: 7px;
+  background: #17181b;
+  color: #e6e6e9;
+  font-family: var(--sans);
+  font-size: 12.5px;
+  letter-spacing: 0;
+  text-align: left;
+}
+.new:hover { border-color: #3b3e45; background: #1c1e22; color: #fff; }
+
+.rail-btns { gap: 2px; padding: 2px 0 8px; }
+.rail-btns .help {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 6px;
+  color: #b9bbc3;
+  font-family: var(--sans);
+  font-size: 12.5px;
+  letter-spacing: 0;
+  text-align: left;
+}
+.rail-btns .help svg { width: 16px; height: 16px; opacity: .78; }
+.rail-btns .help:hover { background: #191b1f; color: #fff; }
+.rail-btns .help.on { background: #202126; color: #fff; }
+
+.conv-section-label {
+  padding: 10px 9px 6px;
+  color: #6d7079;
+  font-family: var(--sans);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: .04em;
+  text-transform: none;
+}
+.convs { margin: 0 -2px; padding: 0 2px; }
+.conv {
+  min-height: 32px;
+  padding: 7px 9px;
+  border-radius: 6px;
+  color: #a9abb3;
+  font-size: 12.5px;
+}
+.conv:hover { background: #181a1e; color: #e7e7ea; }
+.conv.on { background: #1b1d21; color: #fff; }
+.conv.on::before {
+  left: 0;
+  top: 9px;
+  bottom: 9px;
+  width: 2px;
+  background: #d97757;
+}
+.conv .x { color: #5f626b; }
+.conv .x:hover { color: #ececef; }
+.dot { width: 5px; height: 5px; background: #555860; }
+.dot.live { background: #72d39f; }
+.rail-user-bar { padding: 10px 6px 2px; border-top-color: #24262b; }
+.rail-username { color: #8f9199; font-size: 11px; }
+.rail-icon-btn { color: #8f9199; }
+.rail-icon-btn:hover { background: #1b1d21; color: #fff; }
+
+.desk { background: #0d0e10; }
+.head {
+  min-height: 58px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 22px;
+  border-bottom: 1px solid #23252a;
+  background: #0d0e10;
+}
+.head .rule {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #d97757;
+}
+.head h2 {
+  font-family: var(--sans);
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.help {
+  padding: 6px 10px;
+  border: 1px solid #2b2d33;
+  border-radius: 7px;
+  color: #a7a9b1;
+  background: transparent;
+  font-family: var(--sans);
+  font-size: 11.5px;
+  letter-spacing: 0;
+}
+.help:hover, .help.on {
+  border-color: #3c3f47;
+  background: #1b1d21;
+  color: #f2f2f4;
+}
+.ws {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 4px;
+  color: #777a83;
+  font-size: 10.5px;
+  letter-spacing: 0;
+}
+.ws::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #555860;
+}
+.ws.on { color: #86cfa8; }
+.ws.on::before { background: #72d39f; }
+
+.paper {
+  padding: 26px clamp(18px, 5vw, 64px) 16px;
+  background: #0d0e10;
+}
+.hello {
+  max-width: 780px;
+  margin: 9vh auto 0;
+  padding: 0 4px;
+  text-align: left;
+}
+.hello .vert { display: none; }
+.hello h3 {
+  margin: 0;
+  color: #f3f3f5;
+  font-family: var(--sans);
+  font-size: 26px;
+  font-weight: 620;
+  letter-spacing: 0;
+  line-height: 1.25;
+}
+.hello h3 em { color: inherit; font-style: normal; }
+.hello p {
+  max-width: 62ch;
+  margin-top: 9px;
+  color: #92949d;
+  font-size: 13px;
+  letter-spacing: 0;
+  line-height: 1.7;
+}
+.cats { max-width: 860px; }
+.cats.panel {
+  padding: 14px;
+  border: 1px solid #292b30;
+  border-radius: 8px;
+  background: #121316;
+}
+.cat-g {
+  margin: 4px 0 10px;
+  color: #8f929b;
+  font-family: var(--sans);
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: .03em;
+}
+.cat-g::after { background: #292b30; }
+.cat {
+  padding: 12px;
+  border: 1px solid #292b30;
+  border-radius: 8px;
+  background: #16171a;
+  box-shadow: none;
+}
+.cat:hover { border-color: #3a3d44; background: #1a1b1f; }
+.cat b { font-family: var(--sans); font-size: 12.5px; letter-spacing: 0; }
+.cat .need { color: #d99178; font-size: 11.5px; letter-spacing: 0; }
+.cat .say { color: #9698a0; font-size: 11.5px; line-height: 1.65; }
+
+.row {
+  width: 100%;
+  gap: 10px;
+  margin-bottom: 18px;
+  animation-duration: .16s;
+  justify-content: flex-start;
+}
+.row.user { flex-direction: row; justify-content: flex-end; }
+.row.user .mark { display: none; }
+.mark { width: 24px; }
+.mark span { width: 24px; height: 24px; border-radius: 6px; font-size: 11px; }
+.seal-mini { background: #25272d; color: #e8e8eb; }
+.row.user .mark span { background: #2b2d33; color: #f4f4f5; }
+.bubble {
+  max-width: 76ch;
+  padding: 10px 12px;
+  border: 1px solid #292b30;
+  border-radius: 8px;
+  background: #141518;
+  color: #dedee2;
+  box-shadow: none;
+  font-size: 13.5px;
+  line-height: 1.68;
+}
+.row.user .bubble {
+  max-width: min(72ch, 88%);
+  margin-left: auto;
+  margin-right: 0;
+  border-color: #30333a;
+  border-radius: 8px;
+  background: #1b1d21;
+  color: #f0f0f2;
+}
+.row.assistant .bubble {
+  max-width: min(88ch, 100%);
+  margin-left: 0;
+  margin-right: auto;
+  color: #e7e7ea;
+  font-size: 13.8px;
+  line-height: 1.7;
+}
+.bubble.error, .row.assistant .bubble.error {
+  border: 1px solid #6e3d32;
+  border-left-width: 1px;
+  border-radius: 8px;
+  background: #241716;
+  color: #ffb9a6;
+}
+
+.md { gap: 8px; }
+.md-heading { color: #f2f2f4; }
+.md-list { gap: 3px; }
+.md-code { background: #1c1e22; color: #e8e8ec; }
+.md-codeblock {
+  border: 1px solid #292b30;
+  border-radius: 8px;
+  background: #090a0c;
+  color: #e3e4e8;
+  font-size: 12.2px;
+}
+.md-quote { border-left-width: 1px; border-color: #3b3e45; color: #a5a7af; }
+.md-hr { border-top-color: #292b30; }
+.md-table th { background: #17181b; }
+.md-table th, .md-table td { border-bottom-color: #292b30; }
+.md a { color: #9db0ff; text-decoration-color: #5968a8; }
+.caret { color: #d97757; }
+
+.media-card video {
+  width: min(560px, 100%);
+  border: 1px solid #30333a;
+  border-radius: 8px;
+  box-shadow: none;
+  background: #08090a;
+}
+.media-card .meta {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  color: #a2a4ac;
+}
+.media-card .meta b { font-family: var(--sans); letter-spacing: 0; color: #e8e8eb; }
+.media-card .meta a {
+  margin-left: auto;
+  padding: 5px 8px;
+  border: 1px solid #30333a;
+  border-radius: 6px;
+  color: #d9d9dd;
+  text-decoration: none;
+  letter-spacing: 0;
+}
+.media-card .meta a:hover { background: #1c1e22; border-color: #464952; }
+.media-card .meta .mc-patch, .media-card .meta .mc-voice-retry {
+  margin-left: 0;
+  border-color: #3a3d44;
+  color: #c8c9cf;
+}
+.mc-voice-note {
+  border: 1px solid #43352f;
+  border-left-width: 1px;
+  border-radius: 6px;
+  background: #1d1715;
+  color: #c9a99d;
+}
+.mc-ev { color: #9698a0; }
+.mc-ev summary i.ok { color: #78cc9f; }
+.mc-ev summary i.no { color: #e79073; }
+.mc-evrow { border-bottom-style: solid; border-bottom-color: #24262b; }
+
+.tool-trace, .tool-group, .sub-trace, .audit-card, .render-bar,
+.pipe-card, .plan-inline, .plan-card, .ru-item, .pv-group {
+  border: 1px solid #292b30;
+  border-left-width: 1px;
+  border-radius: 8px;
+  background: #141518;
+  box-shadow: none;
+  color: #b8bac2;
+}
+.tool-trace, .sub-trace, .audit-card, .render-bar, .plan-card { padding: 10px 12px; }
+.pipe-card, .plan-inline { border-left-width: 1px; }
+.pipe-card.blocked { border-color: #5a3930; background: #1e1715; }
+.render-bar.error { border-color: #5a3930; background: #1e1715; }
+.render-bar.done { border-color: #2c4a39; background: #131a16; }
+.tt-head b, .tg-head b, .st-head b, .ac-head b, .rb-head b,
+.pipe-head b, .plan-inline b, .pp-step-head b, .pv-head b {
+  font-family: var(--sans);
+  letter-spacing: 0;
+}
+.tt-ico, .st-ico { filter: grayscale(1); opacity: .64; }
+.tt-copy { color: #858892; }
+.tt-time, .tt-args, .tt-result, .st-task { color: #91939c; }
+.tg-head { width: 100%; color: #a9abb3; }
+.tg-head:hover { background: #191b1f; }
+.rb-track { height: 4px; border-radius: 4px; background: #25272c; }
+.rb-track i { border-radius: 4px; background: #d97757; }
+.render-bar.done .rb-track i { background: #72d39f; }
+.rb-pct { color: #c7c8cd; font-variant-numeric: tabular-nums; }
+.rb-art, .rb-msg { color: #8f9199; }
+
+.composer {
+  width: min(980px, 100%);
+  margin: 0 auto;
+  padding: 10px 22px 20px;
+  border-top: 0;
+  background: transparent;
+}
+.composer-bar { gap: 6px; padding: 0 2px; }
+.composer-row {
+  align-items: center;
+  gap: 7px;
+  padding: 7px;
+  border: 1px solid #2b2d33;
+  border-radius: 10px;
+  background: #151619;
+}
+.composer textarea {
+  min-height: 38px;
+  max-height: 200px;
+  padding: 9px 8px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: #ededf0;
+  font-size: 13.5px;
+  line-height: 1.55;
+}
+.composer textarea::placeholder { color: #777a83; opacity: 1; }
+.composer textarea:focus { border: 0; box-shadow: none; }
+.clip {
+  padding: 7px 9px;
+  border: 1px solid #2b2d33;
+  border-radius: 7px;
+  background: #17181b;
+  color: #b5b7bf;
+  font-family: var(--sans);
+  font-size: 11.5px;
+  letter-spacing: 0;
+}
+.clip:hover { border-color: #464952; background: #1c1e22; color: #fff; }
+.clip.busy { border-color: #6e5147; color: #e3a48e; }
+.film-mode {
+  padding: 9px 10px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: #1b1c20;
+  color: #b9bbc3;
+  font-size: 12px;
+}
+.film-mode:hover, .film-mode.open { border-color: #3b3e45; background: #202126; color: #fff; }
+.film-menu {
+  border: 1px solid #34373e;
+  border-radius: 8px;
+  background: #1a1b1f;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .42);
+}
+.film-menu li { border-radius: 5px; color: #c9cad0; }
+.film-menu li:hover { background: #292b31; color: #fff; }
+.film-menu li.on { color: #f0a48c; }
+.style-pick {
+  border: 1px solid #2b2d33;
+  border-radius: 7px;
+  background-color: #17181b;
+  color: #b5b7bf;
+}
+.send {
+  min-width: 64px;
+  padding: 10px 13px;
+  border: 1px solid #ececef;
+  border-radius: 7px;
+  background: #ececef;
+  color: #111214;
+  box-shadow: none;
+  font-family: var(--sans);
+  font-size: 12.5px;
+  font-weight: 650;
+  letter-spacing: 0;
+}
+.send:hover { background: #fff; border-color: #fff; }
+.send:active { transform: none; box-shadow: none; }
+.send.off {
+  border-color: #27292f;
+  background: #22242a;
+  color: #8f9199;
+  box-shadow: none;
+  cursor: default;
+}
+.send.stop { min-width: 40px; padding: 10px 12px; border-color: #d97757; background: #d97757; }
+.send.stop .stop-glyph { background: #fff; }
+.attach-bar {
+  width: min(980px, 100%);
+  margin: 0 auto;
+  padding: 0 22px 8px;
+}
+.attach-bar .ab-label { color: #777a83; font-family: var(--sans); letter-spacing: 0; }
+.chip {
+  border: 1px solid #34373e;
+  border-radius: 7px;
+  background: #17181b;
+  color: #c6c7cd;
+  box-shadow: none;
+}
+.chip .mt { color: #777a83; }
+.chip .rm { color: #777a83; }
+.drop-hint {
+  border: 1px solid #444750;
+  border-radius: 8px;
+  background: #202126;
+  color: #f0f0f2;
+  box-shadow: none;
+}
+.paper.dropping { outline: 1px solid #d97757; outline-offset: -6px; background: #111214; }
+
+.drawer {
+  background: #111214;
+  border-left: 1px solid #292b30;
+}
+.drawer-head { padding: 14px 16px; }
+.drawer-head b { font-family: var(--sans); font-size: 13.5px; letter-spacing: 0; }
+.drawer-x { border-radius: 6px; color: #8f9199; }
+.drawer-x:hover { background: #1d1f23; color: #fff; }
+.td-group {
+  border-bottom: 1px solid #292b30;
+  color: #8f9199;
+  font-family: var(--sans);
+  font-size: 11px;
+  letter-spacing: .03em;
+}
+.td-item { border-bottom-style: solid; border-bottom-color: #23252a; }
+.td-item b { font-family: var(--sans); font-size: 12.5px; }
+.td-desc { color: #9698a0; }
+
+.set-line input, .set-line select, .mem-area, .gm-detail pre,
+.pmt-body, .tl-rate select, .bgm-search, .skill-pre, .file-pre,
+.qc-input, .pc-input, .style-pick {
+  border: 1px solid #2b2d33;
+  border-radius: 6px;
+  background: #17181b;
+  color: #e2e2e6;
+}
+.set-line input::placeholder, .mem-area::placeholder, .bgm-search::placeholder { color: #747780; }
+.set-line input:focus, .set-line select:focus, .mem-area:focus,
+.tl-rate select:focus, .bgm-search:focus, .qc-input:focus {
+  border-color: #6d78c8;
+  border-style: solid;
+}
+.gm-status { border-left-width: 1px; background: #141518; color: #9698a0; }
+.pmt-body, .gm-detail pre, .file-pre, .skill-pre { border-style: solid; }
+.lib-item {
+  border: 1px solid #292b30;
+  border-radius: 8px;
+  background: #151619;
+  box-shadow: none;
+}
+.lib-item:hover { border-color: #3b3e45; }
+.lib-head b, .lib-name, .lib-empty, .tl-group-label {
+  font-family: var(--sans);
+  letter-spacing: 0;
+}
+.lib-empty { color: #777a83; }
+.tl-color-pick { border: 1px solid #2b2d33; border-radius: 6px; background: #17181b; box-shadow: none; }
+.bgm-tag { border-radius: 6px; background: #17181b; color: #b9bbc3; }
+.bgm-tag:hover { background: #292b31; color: #fff; border-color: #444750; }
+.att { border: 1px solid #30333a; border-radius: 7px; background: #17181b; }
+.row.assistant .att { background: #151619; }
+
+.plan-banner, .pc-warn, .qc-pv, .qc-opt, .fb-opt, .pc-ver,
+.qc-preview, .pv-reload, .pv-chip, .pv-group, .render-bar,
+.rc-note, .ap-calls li {
+  border-color: #2b2d33;
+  background: #17181b;
+  color: #c9cad0;
+  box-shadow: none;
+}
+.plan-banner { border: 1px solid #3a3d44; border-left-width: 1px; border-radius: 8px; }
+.qc-inline {
+  padding: 14px;
+  border: 1px solid #2d3036;
+  border-radius: 8px;
+  background: #131416;
+}
+.qc-opt:hover, .fb-opt:hover:not(:disabled) { border-color: #4b4e58; background: #1d1f23; }
+.qc-opt.on { border-color: #8d6f4c; background: #211d17; box-shadow: none; }
+.qc-pv { border-radius: 6px; }
+.pv-reload, .pv-chip { border-radius: 6px; }
+.pv-chip { color: #c0c1c7; }
+.pv-chip em { color: #858892; }
+
+.login-mask { background: #0b0c0e; }
+.login-card {
+  width: min(380px, calc(100vw - 32px));
+  padding: 28px;
+  border: 1px solid #2a2c31;
+  border-radius: 8px;
+  background: #141518;
+  box-shadow: none;
+  text-align: left;
+}
+.login-seal { margin: 0 0 8px; width: 36px; height: 36px; }
+.login-card h1 {
+  font-family: var(--sans);
+  font-size: 18px;
+  font-weight: 650;
+  letter-spacing: 0;
+}
+.login-sub { margin: 0 0 10px; color: #8d9099; font-size: 12.5px; }
+.login-card input {
+  padding: 10px 11px;
+  border: 1px solid #2d3036;
+  border-radius: 7px;
+  background: #18191d;
+  color: #ededf0;
+  font-size: 13px;
+}
+.login-card input::placeholder { color: #747780; }
+.login-card input:focus { border-color: #6d78c8; outline: none; }
+.login-btn {
+  margin-top: 2px;
+  padding: 10px 12px;
+  border: 1px solid #ececef;
+  border-radius: 7px;
+  background: #ececef;
+  color: #111214;
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: 0;
+}
+.login-btn:hover:not(:disabled) { background: #fff; }
+.login-btn:disabled { opacity: .38; }
+.login-err { color: #ff9f87; }
+.login-switch { margin-top: 2px; color: #858892; font-size: 12px; }
+.login-switch a { color: #9db0ff; }
+.composer textarea::placeholder,
+.login-card input::placeholder,
+.set-line input::placeholder,
+.mem-area::placeholder,
+.bgm-search::placeholder { color: #858892; opacity: 1; }
+
+.modal-mask { background: rgba(4, 5, 7, .72); }
+.modal-card {
+  border: 1px solid #2d3036;
+  border-radius: 8px;
+  background: #141518;
+  color: #e5e5e8;
+  box-shadow: none;
+}
+.modal-head b, .modal-body label, .ex-prev-head b,
+.ru-msg, .ru-node, .qz-title, .qc-title, .qc-step {
+  font-family: var(--sans);
+  letter-spacing: 0;
+}
+
+.mcp-form { border: 1px solid #2b2d33; border-radius: 8px; background: #151619; }
+.mcp-form input, .mcp-form select {
+  border: 1px solid #2d3036;
+  border-radius: 6px;
+  background: #18191d;
+  color: #e5e5e8;
+}
+
+@media (max-width: 760px) {
+  .rail { width: 54px; padding: 10px 7px; }
+  .rail.closed { margin-left: -55px; }
+  .brand { justify-content: center; padding-bottom: 12px; }
+  .brand-text, .rail-toggle, .rail-username, .conv-section-label { display: none; }
+  .new {
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    margin: 0 auto 10px;
+    padding: 0;
+  }
+  .new .lbl { display: none; }
+  .rail-btns .help {
+    justify-content: center;
+    gap: 0;
+    padding: 10px 0;
+    font-size: 0;
+  }
+  .rail-btns .help svg { width: 18px; height: 18px; }
+  .convs { margin-top: 2px; }
+  .conv {
+    justify-content: center;
+    width: 36px;
+    min-height: 32px;
+    margin: 0 auto 3px;
+    padding: 0;
+  }
+  .conv .t, .conv .x { display: none; }
+  .conv.on::before { left: 1px; top: 9px; bottom: 9px; }
+  .rail-user-bar { flex-direction: column; padding: 8px 0 2px; }
+  .rail-icon-btn { padding: 7px; }
+
+  .head { min-height: 52px; gap: 5px; padding: 0 10px; }
+  .head .rule { display: none; }
+  .head h2 { min-width: 0; max-width: 108px; font-size: 12px; }
+  .head .help { padding: 5px 7px; font-size: 10.5px; }
+  .ws { display: none; }
+
+  .paper { padding: 20px 12px 8px; }
+  .hello { margin-top: 8vh; }
+  .hello h3 { font-size: 23px; }
+  .hello p { font-size: 12.5px; }
+
+  .row { margin-bottom: 15px; }
+  .bubble { max-width: 94%; font-size: 13px; }
+  .row.user .bubble { max-width: 92%; }
+
+  .composer { padding: 8px 10px 12px; }
+  .composer-row { gap: 5px; padding: 5px; border-radius: 8px; }
+  .composer textarea { min-height: 36px; padding: 9px 5px; font-size: 13px; }
+  .composer textarea::placeholder {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .film-mode { padding: 8px 7px; font-size: 11px; }
+  .send { min-width: 52px; padding: 9px 9px; font-size: 11.5px; }
+  .attach-bar { padding: 0 10px 8px; }
+
+  .drawer {
+    position: fixed;
+    inset: 0 0 0 54px;
+    width: calc(100vw - 54px) !important;
+    z-index: 120;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   Codex workbench light surface pass
+   The workbench keeps the same compact structure, but the operating surface
+   is now white with neutral gray layers and restrained semantic color.
+   -------------------------------------------------------------------------- */
+.shell, .desk, .paper { background: #ffffff; color: var(--ink); }
+
+.rail {
+  background: #f7f7f8;
+  border-right-color: #e3e5e8;
+  color: #3f444c;
+}
+.rail-open-btn {
+  border-color: #dfe2e6;
+  background: #ffffff;
+  color: #3f444c;
+}
+.rail-open-btn:hover { background: #f0f1f3; }
+.rail-toggle { color: #737983; }
+.rail-toggle:hover { background: #e9eaed; color: #1f2328; }
+.brand-text b { color: #1f2328; }
+.brand-text span { color: #8a9099; }
+.seal {
+  border-color: #df8b74;
+  background: #c96449;
+  color: #ffffff;
+}
+.new {
+  border-color: #dde0e4;
+  background: #ffffff;
+  color: #2f343b;
+}
+.new:hover {
+  border-color: #c7cbd1;
+  background: #f0f1f3;
+  color: #111318;
+}
+.rail-btns .help { color: #59616b; }
+.rail-btns .help:hover { background: #eceef0; color: #111318; }
+.rail-btns .help.on { background: #e9ebee; color: #111318; }
+.conv-section-label { color: #8a9099; }
+.conv { color: #5f6670; }
+.conv:hover { background: #eef0f2; color: #20242a; }
+.conv.on { background: #e9ebee; color: #111318; }
+.conv.on::before { background: #c96449; }
+.conv .x { color: #9aa0a8; }
+.conv .x:hover { color: #25292f; }
+.dot { background: #b6bbc2; }
+.dot.live { background: #2e9f69; }
+.rail-user-bar { border-top-color: #e1e3e6; }
+.rail-username { color: #737983; }
+.rail-icon-btn { color: #737983; }
+.rail-icon-btn:hover { background: #e9ebee; color: #1f2328; }
+.rail-icon-btn.on { color: #b5533c; }
+
+.head {
+  background: #ffffff;
+  border-bottom-color: #e7e8eb;
+}
+.head .rule { background: #c96449; }
+.head h2 { color: #20242a; }
+.help {
+  border-color: #dde0e4;
+  color: #5f6670;
+  background: #ffffff;
+}
+.help:hover, .help.on {
+  border-color: #c7cbd1;
+  background: #f3f4f6;
+  color: #20242a;
+}
+.ws { color: #8a9099; }
+.ws::before { background: #b6bbc2; }
+.ws.on { color: #26845a; }
+.ws.on::before { background: #35a66f; }
+
+.hello h3 { color: #20242a; }
+.hello p { color: #66707b; }
+.cats.panel {
+  border-color: #e1e3e6;
+  background: #fafafa;
+}
+.cat-g { color: #747b84; }
+.cat-g::after { background: #e1e3e6; }
+.cat {
+  border-color: #e3e5e8;
+  background: #ffffff;
+}
+.cat:hover { border-color: #c9cdd3; background: #f8f9fa; }
+.cat b { color: #20242a; }
+.cat .need { color: #a6533e; }
+.cat .say { color: #66707b; }
+
+.row { color: var(--ink); }
+.row.user { justify-content: flex-end; }
+.row.assistant { justify-content: flex-start; }
+.mark span { background: #eceef0; color: #3b4149; }
+.seal-mini { background: #eceef0; color: #4b5159; }
+.bubble {
+  border-color: #e3e5e8;
+  background: #ffffff;
+  color: #2d333a;
+}
+.row.user .bubble {
+  border-color: #e1e4e8;
+  background: #f1f3f5;
+  color: #1f2328;
+}
+.row.assistant .bubble { color: #262b31; }
+.bubble.error, .row.assistant .bubble.error {
+  border-color: #e5b9ad;
+  background: #fff5f2;
+  color: #9b3d27;
+}
+.md-heading { color: #171b20; }
+.md-code { background: #f0f2f4; color: #29313a; }
+.md-codeblock {
+  border-color: #dfe2e6;
+  background: #f7f8fa;
+  color: #28313a;
+}
+.md-quote { border-color: #d6d9de; color: #626b75; }
+.md-hr { border-top-color: #e3e5e8; }
+.md-table th { background: #f6f7f8; }
+.md-table th, .md-table td { border-bottom-color: #e3e5e8; }
+.md a { color: #315fd6; text-decoration-color: #a9bbe9; }
+.caret { color: #c96449; }
+
+.media-card video {
+  border-color: #dfe2e6;
+  background: #f2f3f5;
+}
+.media-card .meta { color: #68717c; }
+.media-card .meta b { color: #24292f; }
+.media-card .meta a {
+  border-color: #d9dde2;
+  color: #3c434b;
+}
+.media-card .meta a:hover { background: #f2f4f6; border-color: #bfc5cc; }
+.media-card .meta .mc-patch, .media-card .meta .mc-voice-retry {
+  border-color: #d8dce1;
+  color: #59616a;
+}
+.mc-voice-note {
+  border-color: #e5c6bd;
+  background: #fff6f3;
+  color: #8f4d3a;
+}
+.mc-ev { color: #66707b; }
+.mc-ev summary i.ok { color: #278255; }
+.mc-ev summary i.no { color: #b34c34; }
+.mc-evrow { border-bottom-color: #e3e5e8; }
+
+.tool-trace, .tool-group, .sub-trace, .audit-card, .render-bar,
+.pipe-card, .plan-inline, .plan-card, .ru-item, .pv-group {
+  border-color: #e1e4e8;
+  background: #fafbfc;
+  color: #3b424a;
+}
+.pipe-card.blocked, .render-bar.error {
+  border-color: #e5b9ad;
+  background: #fff7f4;
+}
+.render-bar.done {
+  border-color: #bdddc9;
+  background: #f5fbf7;
+}
+.tt-head b, .tg-head b, .st-head b, .ac-head b, .rb-head b,
+.pipe-head b, .plan-inline b, .pp-step-head b, .pv-head b {
+  color: #252a31;
+}
+.tt-time, .tt-args, .tt-result, .st-task { color: #68717b; }
+.tg-head { color: #5f6670; }
+.tg-head:hover { background: #f1f3f5; }
+.rb-track { background: #e7e9ec; }
+.rb-track i { background: #c96449; }
+.render-bar.done .rb-track i { background: #35a66f; }
+.rb-pct { color: #59616a; }
+.rb-art, .rb-msg { color: #737b85; }
+
+.composer { background: transparent; }
+.composer-row {
+  border-color: #dfe2e6;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, .04);
+}
+.composer textarea { color: #20242a; }
+.composer textarea::placeholder { color: #6b737d; }
+.clip {
+  border-color: #dde0e4;
+  background: #fafafa;
+  color: #59616b;
+}
+.clip:hover { border-color: #c4c9d0; background: #f0f2f4; color: #1f2328; }
+.clip.busy { border-color: #d7a18f; color: #a64b35; }
+.film-mode {
+  border-color: transparent;
+  background: #f1f3f5;
+  color: #59616b;
+}
+.film-mode:hover, .film-mode.open {
+  border-color: #d4d8dd;
+  background: #f5f6f7;
+  color: #1f2328;
+}
+.film-menu {
+  border-color: #dfe2e6;
+  background: #ffffff;
+  box-shadow: 0 12px 28px rgba(16, 24, 40, .12);
+}
+.film-menu li { color: #4f5761; }
+.film-menu li:hover { background: #f0f2f4; color: #111318; }
+.film-menu li.on { color: #b5533c; }
+.style-pick {
+  border-color: #dde0e4;
+  background-color: #fafafa;
+  color: #59616b;
+}
+.send {
+  border-color: #1f2328;
+  background: #1f2328;
+  color: #ffffff;
+}
+.send:hover { border-color: #111318; background: #111318; }
+.send.off {
+  border-color: #e2e4e7;
+  background: #e9ebee;
+  color: #8b929b;
+}
+.send.stop { border-color: #c96449; background: #c96449; color: #ffffff; }
+.attach-bar .ab-label { color: #7a828c; }
+.chip {
+  border-color: #d8dce1;
+  background: #ffffff;
+  color: #49515a;
+}
+.chip .mt, .chip .rm { color: #7a828c; }
+.drop-hint {
+  border-color: #c7cbd1;
+  background: #ffffff;
+  color: #20242a;
+}
+.paper.dropping { background: #fafafa; }
+
+.drawer {
+  background: #ffffff;
+  border-left-color: #e3e5e8;
+}
+.drawer-head { border-bottom-color: #e7e8eb; }
+.drawer-head b { color: #20242a; }
+.drawer-x { color: #737b85; }
+.drawer-x:hover { background: #f1f3f5; color: #111318; }
+.td-group { border-bottom-color: #e3e5e8; color: #737b85; }
+.td-item { border-bottom-color: #eceef0; }
+.td-item b { color: #252a31; }
+.td-desc { color: #66707b; }
+
+.set-line input, .set-line select, .mem-area, .gm-detail pre,
+.pmt-body, .tl-rate select, .bgm-search, .skill-pre, .file-pre,
+.qc-input, .pc-input, .style-pick {
+  border-color: #dfe2e6;
+  background: #ffffff;
+  color: #252a31;
+}
+.set-line input::placeholder, .mem-area::placeholder, .bgm-search::placeholder { color: #6b737d; }
+.set-line input:focus, .set-line select:focus, .mem-area:focus,
+.tl-rate select:focus, .bgm-search:focus, .qc-input:focus {
+  border-color: #6b83e8;
+}
+.gm-status { background: #fafbfc; color: #66707b; }
+.lib-item {
+  border-color: #e1e4e8;
+  background: #ffffff;
+}
+.lib-item:hover { border-color: #c8cdd3; }
+.lib-empty, .tl-group-label { color: #737b85; }
+.tl-color-pick {
+  border-color: #dfe2e6;
+  background: #ffffff;
+}
+.bgm-tag {
+  background: #f7f8f9;
+  color: #59616b;
+}
+.bgm-tag:hover { background: #eceff2; color: #1f2328; border-color: #c7ccd2; }
+.att, .row.assistant .att {
+  border-color: #dfe2e6;
+  background: #fafbfc;
+}
+
+.plan-banner, .pc-warn, .qc-pv, .qc-opt, .fb-opt, .pc-ver,
+.qc-preview, .pv-reload, .pv-chip, .rc-note, .ap-calls li {
+  border-color: #e1e4e8;
+  background: #fafbfc;
+  color: #46505a;
+}
+.plan-banner { background: #ffffff; }
+.qc-inline {
+  border-color: #dfe2e6;
+  background: #ffffff;
+}
+.qc-opt:hover, .fb-opt:hover:not(:disabled) {
+  border-color: #c7ccd3;
+  background: #f7f8f9;
+}
+.qc-opt.on {
+  border-color: #c59a72;
+  background: #fffaf2;
+}
+.pv-chip { color: #4e5660; }
+.pv-chip em { color: #7b838d; }
+
+.login-mask { background: #f7f7f8; }
+.login-card {
+  border-color: #dfe2e6;
+  background: #ffffff;
+}
+.login-card h1 { color: #20242a; }
+.login-sub { color: #66707b; }
+.login-card input {
+  border-color: #d9dde2;
+  background: #ffffff;
+  color: #20242a;
+}
+.login-card input::placeholder { color: #6b737d; }
+.login-card input:focus { border-color: #6b83e8; }
+.login-btn {
+  border-color: #1f2328;
+  background: #1f2328;
+  color: #ffffff;
+}
+.login-btn:hover:not(:disabled) { background: #111318; }
+.login-err { color: #ae432d; }
+.login-switch { color: #66707b; }
+.login-switch a { color: #315fd6; }
+.composer textarea::placeholder,
+.login-card input::placeholder,
+.set-line input::placeholder,
+.mem-area::placeholder,
+.bgm-search::placeholder { color: #6b737d; opacity: 1; }
+
+.modal-mask { background: rgba(18, 24, 32, .32); }
+.modal-card {
+  border-color: #dfe2e6;
+  background: #ffffff;
+  color: #252a31;
+}
+.modal-head b, .modal-body label, .ex-prev-head b,
+.ru-msg, .ru-node, .qz-title, .qc-title, .qc-step { color: #252a31; }
+.mcp-form {
+  border-color: #e1e4e8;
+  background: #fafbfc;
+}
+.mcp-form input, .mcp-form select {
+  border-color: #dfe2e6;
+  background: #ffffff;
+  color: #252a31;
+}
+
+@media (max-width: 760px) {
+  .rail { background: #f7f7f8; }
+  .head { background: #ffffff; }
+  .paper { background: #ffffff; }
+  .composer-row { background: #ffffff; }
+}
+
+.eval-panel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: #fafbfc;
+}
+.eval-toolbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 10px 12px;
+  border-bottom: 1px solid #e1e4e8;
+  background: #ffffff;
+}
+.eval-status {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: #3f4650;
+  font-size: 11.5px;
+}
+.eval-status i {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: #b4b8bf;
+}
+.eval-status i.online { background: #35a66f; }
+.eval-status span { font-weight: 600; }
+.eval-status em {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #66707b;
+  font-style: normal;
+}
+.eval-tabs {
+  flex: none;
+  display: inline-flex;
+  padding: 2px;
+  border: 1px solid #e1e4e8;
+  border-radius: 7px;
+  background: #f5f6f7;
+}
+.eval-tabs button {
+  min-height: 28px;
+  padding: 4px 9px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #66707b;
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.eval-tabs button:hover { color: #20242a; }
+.eval-tabs button.on {
+  background: #ffffff;
+  color: #20242a;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, .08);
+}
+.eval-tabs button:focus-visible {
+  outline: 2px solid #6b83e8;
+  outline-offset: 1px;
+}
+.eval-jobbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 12px;
+  border-bottom: 1px solid #e7e8eb;
+  background: #fafbfc;
+}
+.eval-job-copy {
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.eval-job-copy b {
+  flex: none;
+  color: #3f4650;
+  font-size: 11.5px;
+  font-weight: 650;
+}
+.eval-job-copy em {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #66707b;
+  font-size: 11px;
+  font-style: normal;
+}
+.eval-job-copy em.running { color: #8a5a16; }
+.eval-job-copy em.failed { color: #ae432d; }
+.eval-progress {
+  flex: 1;
+  min-width: 80px;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: #e7e9ec;
+}
+.eval-progress i {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  background: #c96449;
+  transform-origin: left center;
+  transition: transform 180ms ease-out;
+}
+.eval-run {
+  flex: none;
+  min-height: 30px;
+  padding: 5px 10px;
+  border: 1px solid #1f2328;
+  border-radius: 6px;
+  background: #1f2328;
+  color: #ffffff;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.eval-run:hover:not(:disabled) { background: #111318; }
+.eval-run:disabled {
+  border-color: #dfe2e6;
+  background: #eceef0;
+  color: #8b929b;
+  cursor: default;
+}
+.eval-run:focus-visible {
+  outline: 2px solid #6b83e8;
+  outline-offset: 2px;
+}
+.eval-job-error {
+  flex: none;
+  padding: 8px 12px;
+  border-bottom: 1px solid #e5b9ad;
+  background: #fff5f2;
+  color: #9b3d27;
+  font-size: 11.5px;
+}
+.eval-live {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 280px minmax(0, 1fr);
+  background: #fafbfc;
+}
+.eval-run-list {
+  min-height: 0;
+  overflow: auto;
+  border-right: 1px solid #e1e4e8;
+  background: #ffffff;
+}
+.eval-run-list-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid #e7e8eb;
+  background: #fafbfc;
+  color: #59616b;
+  font-size: 11px;
+}
+.eval-run-list-head b { color: #252a31; font-weight: 650; }
+.eval-run-list-head span { color: #66707b; }
+.eval-run-item {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 10px 11px;
+  border: 0;
+  border-bottom: 1px solid #eceef0;
+  background: #ffffff;
+  color: #252a31;
+  text-align: left;
+  cursor: pointer;
+}
+.eval-run-item:hover { background: #f7f8f9; }
+.eval-run-item.on { background: #eef1f4; }
+.eval-run-item:focus-visible {
+  outline: 2px solid #6b83e8;
+  outline-offset: -2px;
+}
+.eval-run-dot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  margin-top: 5px;
+  border-radius: 50%;
+  background: #aeb4bc;
+}
+.eval-run-dot.running { background: #c96449; }
+.eval-run-dot.awaiting_approval { background: #b77a20; }
+.eval-run-dot.completed { background: #2e9f69; }
+.eval-run-dot.failed { background: #c14934; }
+.eval-run-dot.cancelled,
+.eval-run-dot.stopped { background: #7b838d; }
+.eval-run-copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.eval-run-copy b {
+  overflow: hidden;
+  color: #252a31;
+  font-size: 11.5px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.eval-run-copy em,
+.eval-run-copy small {
+  overflow: hidden;
+  color: #66707b;
+  font-size: 10.5px;
+  font-style: normal;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.eval-run-copy small { color: #66707b; }
+.eval-run-detail {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px 18px 40px;
+}
+.eval-run-detail-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #e1e4e8;
+}
+.eval-run-detail-head h3 {
+  margin: 0;
+  color: #20242a;
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.eval-run-detail-head p {
+  margin: 4px 0 0;
+  color: #66707b;
+  font-size: 10.5px;
+  overflow-wrap: anywhere;
+}
+.eval-run-status {
+  flex: none;
+  padding: 3px 8px;
+  border: 1px solid #dfe2e6;
+  border-radius: 999px;
+  background: #f5f6f7;
+  color: #59616b;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+.eval-run-status.running { border-color: #e8b9aa; background: #fff5f1; color: #a54b34; }
+.eval-run-status.awaiting_approval { border-color: #ebd3a8; background: #fff9ed; color: #8a5a16; }
+.eval-run-status.completed { border-color: #bdddc9; background: #f5fbf7; color: #25734c; }
+.eval-run-status.failed { border-color: #e5b9ad; background: #fff5f2; color: #9b3d27; }
+.eval-run-facts {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 1px;
+  margin: 12px 0 14px;
+  overflow: hidden;
+  border: 1px solid #e1e4e8;
+  border-radius: 7px;
+  background: #e1e4e8;
+}
+.eval-run-facts span {
+  min-width: 0;
+  padding: 7px 9px;
+  background: #ffffff;
+  color: #30363d;
+  font-size: 10.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.eval-run-facts em {
+  display: block;
+  margin-bottom: 2px;
+  color: #66707b;
+  font-size: 9.5px;
+  font-style: normal;
+}
+.eval-run-error {
+  margin-bottom: 12px;
+  padding: 8px 10px;
+  border: 1px solid #e5b9ad;
+  border-radius: 6px;
+  background: #fff5f2;
+  color: #9b3d27;
+  font-size: 11px;
+  white-space: pre-wrap;
+}
+.eval-event-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.eval-event {
+  position: relative;
+  display: flex;
+  gap: 10px;
+  padding: 0 0 12px;
+}
+.eval-event::before {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 12px;
+  bottom: -2px;
+  width: 1px;
+  background: #dfe2e6;
+}
+.eval-event:last-child::before { display: none; }
+.eval-event-mark {
+  position: relative;
+  z-index: 1;
+  width: 9px;
+  height: 9px;
+  flex: none;
+  margin-top: 4px;
+  border: 2px solid #ffffff;
+  border-radius: 50%;
+  background: #8b929b;
+  box-shadow: 0 0 0 1px #cfd4da;
+}
+.eval-event.tool_call_started .eval-event-mark,
+.eval-event.llm_requested .eval-event-mark { background: #5371d9; }
+.eval-event.intent_guard .eval-event-mark { background: #168f82; }
+.eval-event.tool_call_finished .eval-event-mark,
+.eval-event.run_completed .eval-event-mark { background: #2e9f69; }
+.eval-event.run_awaiting_approval .eval-event-mark { background: #b77a20; }
+.eval-event.run_failed .eval-event-mark { background: #c14934; }
+.eval-event-body {
+  min-width: 0;
+  flex: 1;
+  padding-bottom: 2px;
+}
+.eval-event-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+.eval-event-head b {
+  flex: none;
+  color: #30363d;
+  font-size: 11px;
+  font-weight: 650;
+}
+.eval-event-head span {
+  min-width: 0;
+  overflow: hidden;
+  color: #66707b;
+  font-size: 10.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.eval-event-head time {
+  margin-left: auto;
+  flex: none;
+  color: #66707b;
+  font: 9.5px ui-monospace, Consolas, monospace;
+}
+.eval-event-payload {
+  margin-top: 5px;
+  color: #59616b;
+  font-size: 10.5px;
+}
+.eval-event-payload summary {
+  width: fit-content;
+  cursor: pointer;
+  color: #315fd6;
+}
+.eval-event-payload pre {
+  max-height: 240px;
+  margin: 6px 0 0;
+  padding: 8px;
+  overflow: auto;
+  border: 1px solid #e1e4e8;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #30363d;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 10px/1.5 ui-monospace, Consolas, monospace;
+}
+.eval-live-empty {
+  padding: 28px 16px;
+  color: #66707b;
+  font-size: 11.5px;
+  text-align: center;
+}
+.eval-frame-wrap {
+  flex: 1;
+  min-height: 0;
+  margin: 12px;
+  overflow: hidden;
+  border: 1px solid #e1e4e8;
+  border-radius: 8px;
+  background: #ffffff;
+}
+.eval-frame-wrap iframe {
+  width: 100%;
+  height: 100%;
+  min-height: 520px;
+  display: block;
+  border: 0;
+  background: #ffffff;
+}
+
+@media (max-width: 760px) {
+  .eval-toolbar {
+    align-items: flex-start;
+    flex-wrap: wrap;
+    padding: 9px 10px;
+  }
+  .eval-status { flex-basis: 100%; }
+  .eval-tabs { order: 2; }
+  .eval-toolbar > .help { order: 3; }
+  .eval-tabs button { padding: 4px 6px; }
+  .eval-jobbar {
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 9px 10px;
+  }
+  .eval-job-copy { flex: 1 1 100%; }
+  .eval-progress { flex: 1; margin-top: 7px; }
+  .eval-run { min-height: 34px; }
+  .eval-live {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(150px, 34vh) minmax(0, 1fr);
+  }
+  .eval-run-list {
+    border-right: 0;
+    border-bottom: 1px solid #e1e4e8;
+  }
+  .eval-run-detail { padding: 12px 11px 30px; }
+  .eval-run-detail-head h3 { font-size: 14px; }
+  .eval-run-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .eval-event-head { flex-wrap: wrap; }
+  .eval-event-head time {
+    width: 100%;
+    margin-left: 0;
+  }
+  .eval-frame-wrap {
+    margin: 8px;
+  }
+  .eval-frame-wrap iframe { min-height: 480px; }
+}
 </style>

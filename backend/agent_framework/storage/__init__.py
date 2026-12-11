@@ -52,6 +52,7 @@ from .repositories import (
     JobsRepo,
     MaterialsRepo,
     McpServersRepo,
+    MemoryEventsRepo,
     MemoriesRepo,
     MessagesRepo,
     RenderJobsRepo,
@@ -127,6 +128,7 @@ class Storage:
         self.subagents = SubagentsRepo(db)
         self.jobs = JobsRepo(db)
         self.memories = MemoriesRepo(db)
+        self.memory_events = MemoryEventsRepo(db)
         self.skills = SkillsRepo(db)
         self.secrets = SecretsRepo(db)
         self.timelines = TimelinesRepo(db)

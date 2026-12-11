@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import time
 import uuid
@@ -30,6 +31,9 @@ from fastapi.responses import HTMLResponse
 
 from open_storyline.simple import pipeline
 from open_storyline.simple.kernel import KernelError
+from .graph_memory import MemoryEvent, creative_revision_hash
+
+logger = logging.getLogger(__name__)
 
 # HTTP 快线只是传输适配：能力统一从 `pipeline` 取（R18）。
 film = pipeline.film
@@ -98,7 +102,66 @@ def _view(job: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-async def _run_film(job: dict[str, Any], *, storage: Any) -> None:
+def _creative_version(
+    job: dict[str, Any], *, plan: Any = None, code: Any = None,
+    timeline: Any = None,
+) -> tuple[str, str]:
+    revision_hash = creative_revision_hash(
+        plan=plan, shot_code=code, timeline=timeline)
+    version_id = f"ver-{revision_hash[:16]}"
+    job["revision_hash"] = revision_hash
+    job["version_id"] = version_id
+    return revision_hash, version_id
+
+
+async def _record_job_event(
+    job: dict[str, Any], graph_memory: Any, event_type: str, *,
+    facts: list[str], payload: dict[str, Any] | None = None,
+    evidence: dict[str, Any] | None = None, version_id: str = "",
+    render_job_id: str = "", dedupe_key: str = "",
+) -> None:
+    """Best-effort ledger write; memory failure never blocks film production."""
+    if graph_memory is None or not getattr(graph_memory, "enabled", False):
+        return
+    try:
+        event = MemoryEvent.create(
+            user_id=str(job["user_id"]),
+            conversation_id=str(job["conversation_id"]),
+            film_id=str(job.get("film_id") or job["conversation_id"]),
+            event_type=event_type,
+            artifact_id=str(job["id"]),
+            version_id=version_id or str(job.get("version_id") or ""),
+            render_job_id=render_job_id,
+            run_id=str(job["id"]),
+            agent_role="simple_api",
+            payload={"facts": facts, **dict(payload or {})},
+            evidence={"source": "simple_api", **dict(evidence or {})},
+            dedupe_key=dedupe_key,
+        )
+        await graph_memory.record(event)
+    except Exception as exc:  # noqa: BLE001 - project memory is non-critical here
+        logger.warning("simple_api memory event failed: %s", type(exc).__name__)
+
+
+async def _begin_render_attempt(
+    job: dict[str, Any], graph_memory: Any, *, facts: list[str],
+) -> str:
+    attempt = int(job.get("_render_attempt_count") or 0) + 1
+    job["_render_attempt_count"] = attempt
+    render_job_id = f"{job['id']}:attempt-{attempt}"
+    job["current_render_job_id"] = render_job_id
+    await _record_job_event(
+        job, graph_memory, "render_attempt_started",
+        facts=facts,
+        payload={"attempt": attempt, "stage": job.get("stage") or "render"},
+        evidence={"job_id": job["id"], "version_id": job.get("version_id") or ""},
+        render_job_id=render_job_id,
+    )
+    return render_job_id
+
+
+async def _run_film(job: dict[str, Any], *, storage: Any,
+                    graph_memory: Any = None) -> None:
     """成片：分镜 → N 镜代码 → 一个模块 → 一次渲完。"""
     async with _sem():
         job["status"] = "drafting"
@@ -143,6 +206,33 @@ async def _run_film(job: dict[str, Any], *, storage: Any) -> None:
         job.update(shots=got["shots"], title=got["plan"].get("title") or "",
                    calls=got["calls"], secs=got["secs"], plan=got["plan"],
                    coverage=got.get("coverage") or {})
+        revision_hash, version_id = _creative_version(
+            job,
+            plan=got["plan"],
+            code=got["code"],
+            timeline={
+                "secs": got["secs"],
+                "transitions": got.get("transitions") or [],
+                "bodies": got.get("bodies") or [],
+            },
+        )
+        await _record_job_event(
+            job, graph_memory, "plan_submitted",
+            facts=[
+                f"影片《{job['title'] or job['prompt'][:40]}》形成分镜计划",
+                f"共 {got['shots']} 镜，总时长 {got['secs']} 秒",
+            ],
+            payload={
+                "title": job["title"],
+                "shots": got["shots"],
+                "secs": got["secs"],
+                "aspect": job["aspect"],
+                "mode": got.get("mode") or job.get("style") or "auto",
+                "revision_hash": revision_hash,
+            },
+            evidence={"job_id": job["id"], "stage": "plan"},
+            version_id=version_id,
+        )
         # 出处账：不拦片，只在报告里如实写（见 `simple/facts.py`）。
         from open_storyline.simple import facts as facts_mod
         src = facts_mod.audit_sources(got["plan"])
@@ -151,14 +241,17 @@ async def _run_film(job: dict[str, Any], *, storage: Any) -> None:
         # 落一份**工程**（与对话里那三个工具共用同一份落盘）：网页做的片子，
         # 之后在对话里说"第 7 镜改一下"也能改；反过来也一样。
         try:
-            project.save(job["id"], code=got["code"], prompt=job["prompt"],
+            project.save(job["film_id"], code=got["code"], prompt=job["prompt"],
                          seconds=job["seconds"], aspect=job["aspect"],
                          fps=kernel.DEFAULT_FPS, plan=got["plan"], secs=got["secs"],
                          kinds=got["transitions"], bodies=got["bodies"],
                          audit=got.get("audit") or {},
                          coverage=got.get("coverage") or {}, calls=got["calls"],
                          rewritten=got.get("rewritten"), fallback=got.get("fallback"),
-                         mode=got.get("mode") or "")
+                         mode=got.get("mode") or "",
+                         owner_user_id=job["user_id"],
+                         conversation_id=job["conversation_id"],
+                         version_id=version_id, version_hash=revision_hash)
         except OSError:
             pass
         # 再留一份扁平副本：渲不出来时这是唯一能查的东西（16 次调用换来的）。
@@ -182,6 +275,8 @@ async def _run_film(job: dict[str, Any], *, storage: Any) -> None:
         # 音轨：旁白 / 配乐是两条**独立**的可选轨（2026-10-28 修）。
         # 原来配乐挂在"有旁白"的分支里，于是 voice=false + 点名配乐出的是无声片。
         track = None
+        voice_track = None
+        bgm_meta: dict[str, Any] = {}
         vinfo = got.get("voice") or {}
         if vinfo and not vinfo.get("degraded"):
             try:
@@ -190,6 +285,7 @@ async def _run_film(job: dict[str, Any], *, storage: Any) -> None:
                 track = vo.build_track(
                     [Path(p) if p else None for p in vinfo.get("files") or []],
                     got["secs"], kernel.out_dir() / f"track-{job['id']}.m4a")
+                voice_track = track
                 job["voice"] = "ok"
             except Exception as exc:  # noqa: BLE001
                 job["voice"] = f"failed: {type(exc).__name__}: {exc}"
@@ -210,24 +306,61 @@ async def _run_film(job: dict[str, Any], *, storage: Any) -> None:
                     total_sec=got["total_sec"], work_dir=kernel.out_dir() / "bgm",
                     bgm_name=job.get("bgm") or "", picked=_picked)
                 job["bgm"] = (tune or {}).get("filename") or ""
+                if tune:
+                    bgm_meta = {
+                        "filename": tune.get("filename") or "",
+                        "material_id": tune.get("material_id") or "",
+                        "origin": tune.get("origin") or "",
+                    }
             except Exception as exc:  # noqa: BLE001 —— 配乐失败不该拦出片
                 job["bgm_error"] = f"{type(exc).__name__}: {exc}"
+
+        if track is not None:
+            try:
+                bundle = pipeline.save_voice_bundle(
+                    job["film_id"], vinfo,
+                    voice_track=voice_track,
+                    final_track=track,
+                    bgm=bgm_meta,
+                )
+                project.update(
+                    job["film_id"], user_id=job["user_id"], **bundle)
+            except Exception:  # noqa: BLE001 —— 音频已经生成，工程元信息落盘不拦出片
+                logger.warning("配音工程信息落盘失败", exc_info=True)
 
         # 渲 + 合流 + 上传**只有一份实现**（`pipeline.render_and_publish`）：
         # 这段原来在 HTTP、原生工具、节点里各抄了一遍，改一处忘另一处。
         job["stage"] = "save"
+        render_job_id = await _begin_render_attempt(
+            job, graph_memory,
+            facts=[f"开始渲染《{job['title'] or job['prompt'][:40]}》"],
+        )
         try:
             made = await pipeline.render_and_publish(
-                job["id"], storage=storage, user_id=job["user_id"],
+                job["film_id"], storage=storage, user_id=job["user_id"],
                 code=got["code"], track=track,
                 audio_name="audio.m4a" if track else "")
         except KernelError as exc:
             job.update(status="failed", stage=exc.stage, error=str(exc),
                        lint_errors=exc.lint_errors)
+            await _record_job_event(
+                job, graph_memory, "render_attempt_failed",
+                facts=[f"影片渲染失败：{str(exc)[:160]}"],
+                payload={"stage": exc.stage, "lint_errors": list(exc.lint_errors or [])[:10]},
+                evidence={"job_id": job["id"]},
+                render_job_id=render_job_id,
+            )
             return
         except Exception as exc:  # noqa: BLE001
             job.update(status="failed", stage="save",
                        error=f"成片存不进对象存储：{type(exc).__name__}: {exc}")
+            await _record_job_event(
+                job, graph_memory, "render_attempt_failed",
+                facts=[f"影片保存失败：{type(exc).__name__}"],
+                payload={"stage": "save", "error": str(exc)[:300]},
+                evidence={"job_id": job["id"]},
+                render_job_id=render_job_id,
+            )
             return
 
         receipt = {"ms": {"render_ms": made.get("render_ms")}}
@@ -235,9 +368,28 @@ async def _run_film(job: dict[str, Any], *, storage: Any) -> None:
                    object_key=made["object_key"], receipt=receipt,
                    ms={**receipt.get("ms", {}),
                        "total_ms": int((time.time() - t0) * 1000)})
+        await _record_job_event(
+            job, graph_memory, "render_attempt_succeeded",
+            facts=[f"影片《{job['title'] or job['prompt'][:40]}》渲染成功"],
+            payload={"render_ms": made.get("render_ms")},
+            evidence={"job_id": job["id"], "object_key": made["object_key"]},
+            render_job_id=render_job_id,
+        )
+        await _record_job_event(
+            job, graph_memory, "film_completed",
+            facts=[
+                f"影片《{job['title'] or job['prompt'][:40]}》完成交付",
+                f"成片为 {job['seconds']} 秒、{job['aspect']} 画幅",
+            ],
+            payload={"shots": job.get("shots") or 0, "title": job.get("title") or ""},
+            evidence={"job_id": job["id"], "object_key": made["object_key"]},
+            dedupe_key=(
+                f"film_completed:{job['user_id']}:{job.get('version_id') or job['id']}"),
+        )
 
 
-async def _run_draft(job: dict[str, Any], *, storage: Any) -> None:
+async def _run_draft(job: dict[str, Any], *, storage: Any,
+                     graph_memory: Any = None) -> None:
     """写 N 条候选 + 渲静帧。takes=1 时直接接着渲成片。"""
     async with _sem():
         job["status"] = "drafting"
@@ -264,17 +416,24 @@ async def _run_draft(job: dict[str, Any], *, storage: Any) -> None:
 
         if len(usable) == 1:
             # 只有一条能用的，就别让用户点了——直接渲。
-            await _render(job, usable[0], storage=storage)
+            await _render(
+                job, usable[0], storage=storage, graph_memory=graph_memory)
             return
 
         job["status"] = "drafted"
         job["stage"] = "pick"
 
 
-async def _render(job: dict[str, Any], item: dict[str, Any], *, storage: Any) -> None:
+async def _render(job: dict[str, Any], item: dict[str, Any], *, storage: Any,
+                  graph_memory: Any = None) -> None:
     job["status"] = "rendering"
     job["stage"] = "render"
     t0 = time.time()
+    revision_hash, version_id = _creative_version(job, code=item["code"])
+    render_job_id = await _begin_render_attempt(
+        job, graph_memory,
+        facts=[f"开始渲染候选镜头 {int(item.get('index') or 0) + 1}"],
+    )
     # 候选渲染也走同一份「渲 + 上传」（`pipeline.render_code_and_publish`）：
     # 它不落工程，所以用按代码那一层，不用按工程那一层。
     try:
@@ -284,9 +443,25 @@ async def _render(job: dict[str, Any], item: dict[str, Any], *, storage: Any) ->
     except KernelError as exc:
         job.update(status="failed", stage=exc.stage, error=str(exc),
                    lint_errors=exc.lint_errors)
+        await _record_job_event(
+            job, graph_memory, "render_attempt_failed",
+            facts=[f"候选镜头渲染失败：{str(exc)[:160]}"],
+            payload={"stage": exc.stage, "lint_errors": list(exc.lint_errors or [])[:10],
+                     "revision_hash": revision_hash},
+            evidence={"job_id": job["id"]},
+            render_job_id=render_job_id,
+        )
         return
     except Exception as exc:  # noqa: BLE001
         job.update(status="failed", stage="render", error=f"{type(exc).__name__}: {exc}")
+        await _record_job_event(
+            job, graph_memory, "render_attempt_failed",
+            facts=[f"候选镜头渲染失败：{type(exc).__name__}"],
+            payload={"stage": "render", "error": str(exc)[:300],
+                     "revision_hash": revision_hash},
+            evidence={"job_id": job["id"]},
+            render_job_id=render_job_id,
+        )
         return
 
     receipt = {"ms": {"render_ms": made.get("render_ms")}}
@@ -295,19 +470,35 @@ async def _render(job: dict[str, Any], item: dict[str, Any], *, storage: Any) ->
                receipt=receipt,
                ms={**receipt.get("ms", {}),
                    "total_ms": int((time.time() - t0) * 1000)})
+    await _record_job_event(
+        job, graph_memory, "render_attempt_succeeded",
+        facts=[f"候选镜头 {int(item.get('index') or 0) + 1} 渲染成功"],
+        payload={"render_ms": made.get("render_ms"), "revision_hash": revision_hash},
+        evidence={"job_id": job["id"], "object_key": made["object_key"]},
+        render_job_id=render_job_id,
+    )
+    await _record_job_event(
+        job, graph_memory, "film_completed",
+        facts=[f"单镜试片完成：{job['prompt'][:80]}"],
+        payload={"title": job.get("title") or "", "revision_hash": revision_hash},
+        evidence={"job_id": job["id"], "object_key": made["object_key"]},
+        dedupe_key=f"film_completed:{job['user_id']}:{version_id}",
+    )
 
 
-async def _run_render(job: dict[str, Any], index: int, *, storage: Any) -> None:
+async def _run_render(job: dict[str, Any], index: int, *, storage: Any,
+                      graph_memory: Any = None) -> None:
     async with _sem():
         try:
             item = takes.pick(job.get("takes") or [], index)
         except KernelError as exc:
             job.update(status="failed", stage=exc.stage, error=str(exc))
             return
-        await _render(job, item, storage=storage)
+        await _render(job, item, storage=storage, graph_memory=graph_memory)
 
 
-def register(app: Any, *, storage: Any, auth: Any) -> None:
+def register(app: Any, *, storage: Any, auth: Any,
+             graph_memory: Any = None) -> None:
     """挂四个路由。由 `server.py` 调一行——这是本文件唯一碰旧代码的地方。"""
 
     @app.post("/simple/video")
@@ -324,11 +515,14 @@ def register(app: Any, *, storage: Any, auth: Any) -> None:
         raw = str(body.get("mode") or "").strip().lower()
         style = raw if raw in (film.MODE_STORY, film.MODE_EXPLAINER) else "auto"
         mode = "shot" if raw == "shot" else "film"
+        job_id = uuid.uuid4().hex[:12]
+        conversation_id = str(body.get("conversation_id") or "").strip() or job_id
         job = {
-            "id": uuid.uuid4().hex[:12],
+            "id": job_id,
             "created_at": time.time(),
             "user_id": user_id,
-            "conversation_id": str(body.get("conversation_id") or ""),
+            "conversation_id": conversation_id,
+            "film_id": project.main_film_id(user_id, conversation_id),
             "prompt": prompt[:2000],
             "mode": mode,
             "style": style,
@@ -348,8 +542,20 @@ def register(app: Any, *, storage: Any, auth: Any) -> None:
             "status": "queued", "stage": "queued", "takes": [],
         }
         _JOBS[job["id"]] = job
+        await _record_job_event(
+            job, graph_memory, "film_created",
+            facts=[f"创建影片：{prompt[:120]}"],
+            payload={
+                "mode": mode,
+                "style": style,
+                "seconds": job["seconds"],
+                "aspect": job["aspect"],
+            },
+            evidence={"job_id": job["id"], "source": "simple_api"},
+            dedupe_key=f"film_created:{user_id}:{conversation_id}",
+        )
         asyncio.create_task((_run_film if mode == "film" else _run_draft)(
-            job, storage=storage))
+            job, storage=storage, graph_memory=graph_memory))
         return {"job_id": job["id"], "status": "queued", "mode": mode,
                 "style": style}
 
@@ -433,7 +639,9 @@ def register(app: Any, *, storage: Any, auth: Any) -> None:
             raise HTTPException(409, f"还没到能渲的时候（当前 {job['status']}）")
         job["status"] = "queued"
         job["error"] = ""
-        asyncio.create_task(_run_render(job, int(body.get("take") or 0), storage=storage))
+        asyncio.create_task(_run_render(
+            job, int(body.get("take") or 0), storage=storage,
+            graph_memory=graph_memory))
         return {"job_id": job_id, "status": "queued"}
 
 

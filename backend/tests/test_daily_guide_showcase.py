@@ -22,8 +22,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from open_storyline.motion import code_spec as cs  # noqa: E402
+from _legacy_support import skip_if_missing
 
 ROOT = Path(__file__).resolve().parents[2]
+skip_if_missing(
+    [ROOT / "tools/daily_guide/daily_guide.py"],
+    reason="daily guide generator not present in this repository",
+)
 CHECKS: list[tuple[str, bool]] = []
 
 
